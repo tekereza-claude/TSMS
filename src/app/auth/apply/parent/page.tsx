@@ -1,20 +1,32 @@
 "use client"
 
+import { apiFetch } from "@/lib/api"
 import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
-import LanguageToggle from "@/components/LanguageToggle"
+import {
+  AcademicCapIcon,
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  EnvelopeIcon,
+  LockClosedIcon,
+  PhoneIcon,
+  UserGroupIcon,
+  UserIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline"
+import AuthShell, { AuthAlert, AuthField, AuthSection, authButton, authInput } from "@/components/auth/AuthShell"
 
 interface SchoolOption {
-  _id: string
+  id: string
   name: string
 }
 
 interface StudentOption {
-  _id: string
+  id: string
   firstName: string
   lastName: string
-  classId?: { name?: string; grade?: string } | null
+  class?: { name?: string; grade?: string } | null
 }
 
 export default function ApplyParent() {
@@ -47,7 +59,7 @@ export default function ApplyParent() {
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current) }, [])
 
   useEffect(() => {
-    fetch("/api/schools/public")
+    apiFetch("/schools/public")
       .then((res) => res.json())
       .then((data: SchoolOption[]) => setSchools(data))
       .catch(() => setSchools([]))
@@ -61,7 +73,7 @@ export default function ApplyParent() {
       return
     }
     setStudentsLoading(true)
-    fetch(`/api/students/public?schoolId=${form.schoolId}`)
+    apiFetch(`/students/public?schoolId=${form.schoolId}`)
       .then((res) => res.json())
       .then((data: StudentOption[]) => {
         const list = Array.isArray(data) ? data : []
@@ -85,7 +97,7 @@ export default function ApplyParent() {
     setError("")
 
     try {
-      const res = await fetch("/api/auth/apply/parent", {
+      const res = await apiFetch("/auth/apply/parent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, studentIds: selectedStudentIds }),
@@ -104,113 +116,110 @@ export default function ApplyParent() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8">
-        <div className="flex justify-end">
-          <LanguageToggle />
-        </div>
-        <div>
-          <div className="mx-auto h-12 w-12 flex items-center justify-center rounded-full bg-blue-100">
-            <div className="h-8 w-8 rounded bg-blue-600" />
-          </div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">{t.applyParentTitle}</h2>
-          <p className="mt-2 text-center text-sm text-gray-600">{t.applyParentSubtitle}</p>
-        </div>
+    <AuthShell panelTitle={t.applyPanelTitle} panelText={t.applyPanelText}>
+      <div className="text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+          <UserGroupIcon className="h-7 w-7" />
+        </span>
+        <h2 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{t.applyParentTitle}</h2>
+        <p className="mt-2 text-sm text-slate-500">{t.applyParentSubtitle}</p>
+      </div>
 
+      <div className="mt-8 space-y-6">
         {submitted ? (
-          <div className="rounded-md bg-green-50 p-4">
-            <p className="text-sm text-green-800">{t.parentApplicationSubmitted}</p>
-            <Link href="/auth/signin" className="mt-4 inline-block font-medium text-blue-600 hover:text-blue-500 text-sm">
-              {t.backToSignIn}
-            </Link>
-          </div>
+          <>
+            <AuthAlert kind="success">{t.parentApplicationSubmitted}</AuthAlert>
+            <BackToSignIn label={t.backToSignIn} />
+          </>
         ) : (
-          <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-            {error && (
-              <div className="rounded-md bg-red-50 p-4">
-                <div className="text-sm text-red-800">{error}</div>
-              </div>
-            )}
+          <form className="space-y-8" onSubmit={handleSubmit}>
+            {error && <AuthAlert kind="error">{error}</AuthAlert>}
 
-            <div className="space-y-3">
-              <select
-                required value={form.schoolId} onChange={update("schoolId")}
-                className="block w-full px-3 py-2 border border-gray-300 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              >
-                <option value="">{t.selectSchoolPlaceholder}</option>
-                {schools.map((s) => (
-                  <option key={s._id} value={s._id}>{s.name}</option>
-                ))}
-              </select>
-              <input
-                type="text" required placeholder={t.parentNamePlaceholder}
-                value={form.parentName} onChange={update("parentName")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-              <input
-                type="email" required placeholder={t.emailPlaceholder}
-                value={form.parentEmail} onChange={update("parentEmail")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-              <input
-                type="tel" required placeholder={t.parentPhonePlaceholder}
-                value={form.parentPhone} onChange={update("parentPhone")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-              <input
-                type="password" required minLength={8} placeholder={t.passwordPlaceholder}
-                value={form.parentPassword} onChange={update("parentPassword")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-            </div>
-
-            <hr className="border-gray-200" />
-
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-gray-700">{t.selectChildrenLabel}</p>
-
-              {!form.schoolId ? (
-                <p className="text-sm text-gray-400">{t.selectSchoolFirstHint}</p>
-              ) : studentsLoading ? (
-                <p className="text-sm text-gray-400">{t.loadingStudents}</p>
-              ) : students.length === 0 ? (
-                <p className="text-sm text-gray-400">{t.noStudentsAvailable}</p>
-              ) : (
-                <div className="max-h-56 overflow-y-auto border border-gray-200 rounded-md divide-y divide-gray-100">
-                  {students.map((s) => {
-                    const checked = selectedStudentIds.includes(s._id)
-                    const classLabel = s.classId?.name ? ` · ${s.classId.name}` : ""
-                    return (
-                      <label
-                        key={s._id}
-                        className={`flex items-center gap-3 px-3 py-2 text-sm cursor-pointer ${checked ? "bg-blue-50" : "hover:bg-gray-50"}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleStudent(s._id)}
-                          className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                        />
-                        <span className="text-gray-900">{s.firstName} {s.lastName}{classLabel}</span>
-                      </label>
-                    )
-                  })}
+            <AuthSection step={1} title={t.applyParentDetails}>
+              <div>
+                <label htmlFor="schoolId" className="mb-1.5 block text-sm font-medium text-slate-700">
+                  {t.schoolName}
+                </label>
+                <div className="relative">
+                  <AcademicCapIcon aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                  <select
+                    id="schoolId" required value={form.schoolId} onChange={update("schoolId")}
+                    className={`${authInput} appearance-none pr-10`}
+                  >
+                    <option value="">{t.selectSchoolPlaceholder}</option>
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDownIcon aria-hidden className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 </div>
-              )}
-            </div>
+              </div>
+              <AuthField
+                id="parentName" label={t.name} icon={UserIcon} type="text" required autoComplete="name"
+                placeholder={t.parentNamePlaceholder} value={form.parentName} onChange={update("parentName")}
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <AuthField
+                  id="parentEmail" label={t.email} icon={EnvelopeIcon} type="email" required autoComplete="email"
+                  placeholder={t.emailPlaceholder} value={form.parentEmail} onChange={update("parentEmail")}
+                />
+                <AuthField
+                  id="parentPhone" label={t.phone} icon={PhoneIcon} type="tel" required autoComplete="tel"
+                  placeholder={t.parentPhonePlaceholder} value={form.parentPhone} onChange={update("parentPhone")}
+                />
+              </div>
+              <AuthField
+                id="parentPassword" label={t.password} icon={LockClosedIcon} type="password" required minLength={8} autoComplete="new-password"
+                placeholder={t.passwordPlaceholder} value={form.parentPassword} onChange={update("parentPassword")}
+              />
+            </AuthSection>
 
-            <button
-              type="submit" disabled={isLoading}
-              className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
-            >
+            <AuthSection step={2} title={t.selectChildrenLabel}>
+              {!form.schoolId ? (
+                <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-100">{t.selectSchoolFirstHint}</p>
+              ) : studentsLoading ? (
+                <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-100">{t.loadingStudents}</p>
+              ) : students.length === 0 ? (
+                <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-100">{t.noStudentsAvailable}</p>
+              ) : (
+                <>
+                  <div className="-m-1 max-h-64 space-y-2 overflow-y-auto p-1">
+                    {students.map((s) => {
+                      const checked = selectedStudentIds.includes(s.id)
+                      return (
+                        <label
+                          key={s.id}
+                          className={`flex cursor-pointer items-center gap-3 rounded-xl px-4 py-3 text-sm ring-1 transition ${
+                            checked ? "bg-blue-50 ring-blue-300" : "ring-slate-200 hover:bg-slate-50"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleStudent(s.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-xs font-bold text-white">
+                            {s.firstName.charAt(0)}{s.lastName.charAt(0)}
+                          </span>
+                          <span className="flex-1 font-medium text-slate-900">{s.firstName} {s.lastName}</span>
+                          {s.class?.name && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">{s.class.name}</span>}
+                        </label>
+                      )
+                    })}
+                  </div>
+                  <p className="text-xs text-slate-500" aria-live="polite">
+                    {selectedStudentIds.length} {t.applyChildrenSelected}
+                  </p>
+                </>
+              )}
+            </AuthSection>
+
+            <button type="submit" disabled={isLoading} className={authButton}>
               {isLoading ? t.submittingApplication : t.submitApplication}
             </button>
 
-            <div className="text-sm">
-              <Link href="/auth/signin" className="font-medium text-blue-600 hover:text-blue-500">
-                {t.backToSignIn}
-              </Link>
-            </div>
+            <BackToSignIn label={t.backToSignIn} />
           </form>
         )}
       </div>
@@ -219,19 +228,30 @@ export default function ApplyParent() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm rounded-lg bg-gray-900 text-white text-sm px-4 py-3 shadow-lg flex items-start gap-3"
+          className="fixed bottom-6 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-start gap-3 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-lg"
         >
           <span className="flex-1">{toast}</span>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="flex-shrink-0 text-gray-300 hover:text-white"
+            className="flex-shrink-0 text-slate-300 hover:text-white"
             aria-label={t.close}
           >
-            ✕
+            <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
       )}
+    </AuthShell>
+  )
+}
+
+function BackToSignIn({ label }: { label: string }) {
+  return (
+    <div className="text-center">
+      <Link href="/auth/signin" className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-500">
+        <ArrowLeftIcon className="h-4 w-4" />
+        {label}
+      </Link>
     </div>
   )
 }

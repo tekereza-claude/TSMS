@@ -1,9 +1,19 @@
 "use client"
 
+import { apiFetch } from "@/lib/api"
 import { useState } from "react"
 import Link from "next/link"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
-import LanguageToggle from "@/components/LanguageToggle"
+import {
+  ArrowLeftIcon,
+  BuildingOffice2Icon,
+  EnvelopeIcon,
+  LockClosedIcon,
+  MapPinIcon,
+  PhoneIcon,
+  UserIcon,
+} from "@heroicons/react/24/outline"
+import AuthShell, { AuthAlert, AuthField, AuthSection, authButton } from "@/components/auth/AuthShell"
 
 export default function ApplySchool() {
   const { t } = useLanguage()
@@ -29,7 +39,7 @@ export default function ApplySchool() {
     setError("")
 
     try {
-      const res = await fetch("/api/auth/apply/school", {
+      const res = await apiFetch("/auth/apply/school", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
@@ -48,92 +58,80 @@ export default function ApplySchool() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8">
-        <div className="flex justify-end">
-          <LanguageToggle />
-        </div>
-        <div>
-          <div className="mx-auto h-12 w-12 flex items-center justify-center rounded-full bg-blue-100">
-            <div className="h-8 w-8 rounded bg-blue-600" />
-          </div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">{t.applySchoolTitle}</h2>
-          <p className="mt-2 text-center text-sm text-gray-600">{t.applySchoolSubtitle}</p>
-        </div>
+    <AuthShell panelTitle={t.applyPanelTitle} panelText={t.applyPanelText}>
+      <div className="text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+          <BuildingOffice2Icon className="h-7 w-7" />
+        </span>
+        <h2 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{t.applySchoolTitle}</h2>
+        <p className="mt-2 text-sm text-slate-500">{t.applySchoolSubtitle}</p>
+      </div>
 
+      <div className="mt-8 space-y-6">
         {submitted ? (
-          <div className="rounded-md bg-green-50 p-4">
-            <p className="text-sm text-green-800">{t.schoolApplicationSubmitted}</p>
-            <Link href="/auth/signin" className="mt-4 inline-block font-medium text-blue-600 hover:text-blue-500 text-sm">
-              {t.backToSignIn}
-            </Link>
-          </div>
+          <>
+            <AuthAlert kind="success">{t.schoolApplicationSubmitted}</AuthAlert>
+            <BackToSignIn label={t.backToSignIn} />
+          </>
         ) : (
-          <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-            {error && (
-              <div className="rounded-md bg-red-50 p-4">
-                <div className="text-sm text-red-800">{error}</div>
+          <form className="space-y-8" onSubmit={handleSubmit}>
+            {error && <AuthAlert kind="error">{error}</AuthAlert>}
+
+            <AuthSection step={1} title={t.applySchoolDetails}>
+              <AuthField
+                id="schoolName" label={t.schoolName} icon={BuildingOffice2Icon} type="text" required
+                placeholder={t.schoolNamePlaceholder} value={form.schoolName} onChange={update("schoolName")}
+              />
+              <AuthField
+                id="schoolEmail" label={t.schoolEmail} icon={EnvelopeIcon} type="email" required autoComplete="email"
+                placeholder={t.emailPlaceholder} value={form.schoolEmail} onChange={update("schoolEmail")}
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <AuthField
+                  id="schoolAddress" label={t.schoolAddressPlaceholder} icon={MapPinIcon} type="text" autoComplete="street-address"
+                  value={form.schoolAddress} onChange={update("schoolAddress")}
+                />
+                <AuthField
+                  id="schoolPhone" label={t.schoolPhonePlaceholder} icon={PhoneIcon} type="tel" autoComplete="tel"
+                  value={form.schoolPhone} onChange={update("schoolPhone")}
+                />
               </div>
-            )}
+            </AuthSection>
 
-            <div className="space-y-3">
-              <input
-                type="text" required placeholder={t.schoolNamePlaceholder}
-                value={form.schoolName} onChange={update("schoolName")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+            <AuthSection step={2} title={t.applyAdminDetails}>
+              <AuthField
+                id="adminName" label={t.name} icon={UserIcon} type="text" required autoComplete="name"
+                placeholder={t.adminNamePlaceholder} value={form.adminName} onChange={update("adminName")}
               />
-              <input
-                type="email" required placeholder={t.emailPlaceholder}
-                value={form.schoolEmail} onChange={update("schoolEmail")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+              <AuthField
+                id="adminEmail" label={t.email} icon={EnvelopeIcon} type="email" required autoComplete="email"
+                placeholder={t.emailPlaceholder} value={form.adminEmail} onChange={update("adminEmail")}
               />
-              <input
-                type="text" placeholder={t.schoolAddressPlaceholder}
-                value={form.schoolAddress} onChange={update("schoolAddress")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+              <AuthField
+                id="adminPassword" label={t.password} icon={LockClosedIcon} type="password" required minLength={8} autoComplete="new-password"
+                placeholder={t.passwordPlaceholder} value={form.adminPassword} onChange={update("adminPassword")}
               />
-              <input
-                type="text" placeholder={t.schoolPhonePlaceholder}
-                value={form.schoolPhone} onChange={update("schoolPhone")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-            </div>
+            </AuthSection>
 
-            <hr className="border-gray-200" />
-
-            <div className="space-y-3">
-              <input
-                type="text" required placeholder={t.adminNamePlaceholder}
-                value={form.adminName} onChange={update("adminName")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-              <input
-                type="email" required placeholder={t.emailPlaceholder}
-                value={form.adminEmail} onChange={update("adminEmail")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-              <input
-                type="password" required minLength={8} placeholder={t.passwordPlaceholder}
-                value={form.adminPassword} onChange={update("adminPassword")}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-              />
-            </div>
-
-            <button
-              type="submit" disabled={isLoading}
-              className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
-            >
+            <button type="submit" disabled={isLoading} className={authButton}>
               {isLoading ? t.submittingApplication : t.submitApplication}
             </button>
 
-            <div className="text-sm">
-              <Link href="/auth/signin" className="font-medium text-blue-600 hover:text-blue-500">
-                {t.backToSignIn}
-              </Link>
-            </div>
+            <BackToSignIn label={t.backToSignIn} />
           </form>
         )}
       </div>
+    </AuthShell>
+  )
+}
+
+function BackToSignIn({ label }: { label: string }) {
+  return (
+    <div className="text-center">
+      <Link href="/auth/signin" className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-500">
+        <ArrowLeftIcon className="h-4 w-4" />
+        {label}
+      </Link>
     </div>
   )
 }

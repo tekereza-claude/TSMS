@@ -7,7 +7,21 @@ import { localeNames, Locale } from "@/lib/i18n/translations"
 
 const locales: Locale[] = ["en", "sw", "rw"]
 
-export default function LanguageToggle() {
+// "light": dark text for light backgrounds. "dark": white text for dark backgrounds.
+// "hero": white on small screens, dark from the lg breakpoint (the landing hero is
+// dark on phones but has a light area behind the navigation on large screens).
+const VARIANTS = {
+  light: { button: "text-gray-700 hover:bg-gray-100", globe: "text-gray-500", chevron: "text-gray-400" },
+  dark:  { button: "text-white/90 hover:bg-white/10", globe: "text-white/70", chevron: "text-white/60" },
+  hero:  {
+    button:  "text-white/90 hover:bg-white/10 lg:text-slate-700 lg:hover:bg-slate-100",
+    globe:   "text-white/70 lg:text-slate-500",
+    chevron: "text-white/60 lg:text-slate-400",
+  },
+} as const
+
+export default function LanguageToggle({ variant = "light" }: { variant?: keyof typeof VARIANTS }) {
+  const styles = VARIANTS[variant]
   const { locale, setLocale } = useLanguage()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -24,12 +38,15 @@ export default function LanguageToggle() {
   return (
     <div ref={ref} className="relative">
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${styles.button}`}
       >
-        <GlobeAltIcon className="h-4 w-4 text-gray-500" />
+        <GlobeAltIcon className={`h-4 w-4 ${styles.globe}`} />
         {localeNames[locale]}
-        <ChevronDownIcon className={`h-3.5 w-3.5 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform ${styles.chevron} ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (

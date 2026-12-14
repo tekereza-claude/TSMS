@@ -1,10 +1,12 @@
 "use client"
 
+import { apiFetch } from "@/lib/api"
 import { Suspense, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
-import LanguageToggle from "@/components/LanguageToggle"
+import { ArrowLeftIcon, LockClosedIcon } from "@heroicons/react/24/outline"
+import AuthShell, { AuthAlert, authButton, authInput } from "@/components/auth/AuthShell"
 
 function ResetPasswordForm() {
   const { t } = useLanguage()
@@ -29,7 +31,7 @@ function ResetPasswordForm() {
 
     setIsLoading(true)
     try {
-      const res = await fetch("/api/auth/reset-password", {
+      const res = await apiFetch("/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, token, password }),
@@ -48,70 +50,74 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8">
-        <div className="flex justify-end">
-          <LanguageToggle />
-        </div>
-        <div>
-          <div className="mx-auto h-12 w-12 flex items-center justify-center rounded-full bg-blue-100">
-            <div className="h-8 w-8 rounded bg-blue-600" />
-          </div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">{t.resetPasswordTitle}</h2>
-          <p className="mt-2 text-center text-sm text-gray-600">{t.resetPasswordSubtitle}</p>
-        </div>
+    <AuthShell panelTitle={t.authResetPanelTitle} panelText={t.authResetPanelText}>
+      <div className="text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+          <LockClosedIcon className="h-7 w-7" />
+        </span>
+        <h2 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{t.resetPasswordTitle}</h2>
+        <p className="mt-2 text-sm text-slate-500">{t.resetPasswordSubtitle}</p>
+      </div>
 
+      <div className="mt-8 space-y-5">
         {submitted ? (
-          <div className="rounded-md bg-green-50 p-4">
-            <p className="text-sm text-green-800">{t.passwordResetSuccessMessage}</p>
-            <Link href="/auth/signin" className="mt-4 inline-block font-medium text-blue-600 hover:text-blue-500 text-sm">
-              {t.backToSignIn}
-            </Link>
-          </div>
+          <>
+            <AuthAlert kind="success">{t.passwordResetSuccessMessage}</AuthAlert>
+            <div className="text-center">
+              <Link href="/auth/signin" className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-500">
+                <ArrowLeftIcon className="h-4 w-4" />
+                {t.backToSignIn}
+              </Link>
+            </div>
+          </>
         ) : !token || !email ? (
-          <div className="rounded-md bg-red-50 p-4">
-            <p className="text-sm text-red-800">{t.invalidResetLink}</p>
-            <Link href="/auth/forgot-password" className="mt-4 inline-block font-medium text-blue-600 hover:text-blue-500 text-sm">
-              {t.forgotPasswordTitle}
-            </Link>
-          </div>
+          <>
+            <AuthAlert kind="error">{t.invalidResetLink}</AuthAlert>
+            <div className="text-center">
+              <Link href="/auth/forgot-password" className="text-sm font-semibold text-blue-600 hover:text-blue-500">
+                {t.forgotPasswordTitle}
+              </Link>
+            </div>
+          </>
         ) : (
-          <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-            {error && (
-              <div className="rounded-md bg-red-50 p-4">
-                <div className="text-sm text-red-800">{error}</div>
-              </div>
-            )}
+          <form className="space-y-5" onSubmit={handleSubmit}>
+            {error && <AuthAlert kind="error">{error}</AuthAlert>}
 
-            <div className="space-y-3">
+            <div className="relative">
+              <label htmlFor="new-password" className="sr-only">{t.newPasswordPlaceholder}</label>
+              <LockClosedIcon aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
               <input
-                type="password" required minLength={8} placeholder={t.newPasswordPlaceholder}
+                id="new-password" type="password" autoComplete="new-password" required minLength={8}
+                placeholder={t.newPasswordPlaceholder}
                 value={password} onChange={(e) => setPassword(e.target.value)}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+                className={authInput}
               />
+            </div>
+            <div className="relative">
+              <label htmlFor="confirm-password" className="sr-only">{t.confirmPasswordPlaceholder}</label>
+              <LockClosedIcon aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
               <input
-                type="password" required minLength={8} placeholder={t.confirmPasswordPlaceholder}
+                id="confirm-password" type="password" autoComplete="new-password" required minLength={8}
+                placeholder={t.confirmPasswordPlaceholder}
                 value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
-                className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+                className={authInput}
               />
             </div>
 
-            <button
-              type="submit" disabled={isLoading}
-              className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
-            >
+            <button type="submit" disabled={isLoading} className={authButton}>
               {isLoading ? t.submittingApplication : t.resetPasswordSubmit}
             </button>
 
-            <div className="text-sm">
-              <Link href="/auth/signin" className="font-medium text-blue-600 hover:text-blue-500">
+            <div className="text-center">
+              <Link href="/auth/signin" className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-500">
+                <ArrowLeftIcon className="h-4 w-4" />
                 {t.backToSignIn}
               </Link>
             </div>
           </form>
         )}
       </div>
-    </div>
+    </AuthShell>
   )
 }
 

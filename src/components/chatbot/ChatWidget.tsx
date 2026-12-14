@@ -1,5 +1,6 @@
 "use client"
 
+import { apiFetch } from "@/lib/api"
 import { useState, useRef, useEffect } from "react"
 import {
   ChatBubbleLeftRightIcon,
@@ -55,7 +56,7 @@ export default function ChatWidget() {
     setMessages((prev) => [...prev, { role: "assistant", content: "" }])
 
     try {
-      const res = await fetch("/api/chat", {
+      const res = await apiFetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
