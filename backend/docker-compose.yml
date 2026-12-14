@@ -1,0 +1,38 @@
+# Local development:   docker compose up -d db      (database only; run the API with `npm run dev`)
+# Everything in Docker: docker compose up -d --build  (needs JWT_ACCESS_SECRET in .env)
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tsms
+      POSTGRES_PASSWORD: tsms
+      POSTGRES_DB: tsms
+    ports:
+      - "${DB_PORT:-5440}:5432"   # host port 5440 avoids clashing with other local PostgreSQL
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tsms -d tsms"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://tsms:tsms@db:5432/tsms?schema=public
+      NODE_ENV: production
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    profiles: ["full"]
+
+volumes:
+  pgdata:
