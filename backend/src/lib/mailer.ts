@@ -12,7 +12,7 @@ const transporter = env.SMTP_HOST
 
 // Sends an email. Without SMTP settings (typical in local development) the
 // message is logged instead, so flows like password reset can still be tested.
-export async function sendMail(to: string, subject: string, html: string) {
+export async function sendMail(to: string, subject: string, html: string, options: { replyTo?: string } = {}) {
   if (!transporter) {
     console.info(`[mailer] SMTP not configured; would send "${subject}" to ${to}:\n${html}`)
     return
@@ -22,10 +22,11 @@ export async function sendMail(to: string, subject: string, html: string) {
     to,
     subject,
     html,
+    replyTo: options.replyTo,
   })
 }
 
-function escapeHtml(value: string) {
+export function escapeHtml(value: string) {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

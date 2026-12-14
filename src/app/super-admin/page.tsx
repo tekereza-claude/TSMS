@@ -1,24 +1,28 @@
 "use client"
 
-import { useSession } from "next-auth/react"
+import { apiFetch } from "@/lib/api"
+import { useSession } from "@/lib/auth-context"
 import { useRouter } from "next/navigation"
 import { useEffect, useState, useCallback } from "react"
-import { signOutToHome } from "@/lib/auth-client"
 import {
   BuildingOfficeIcon,
   CurrencyDollarIcon,
   AcademicCapIcon,
-  ArrowRightOnRectangleIcon,
-  CheckCircleIcon,
-  ClockIcon,
   ChartBarIcon,
   CreditCardIcon,
   ArrowTrendingUpIcon,
-  ExclamationTriangleIcon,
-  XMarkIcon,
+  Squares2X2Icon,
+  PlusIcon,
+  ClockIcon,
 } from "@heroicons/react/24/outline"
-import Link from "next/link"
-import LanguageToggle from "@/components/LanguageToggle"
+import DashboardShell, { Avatar, type QuickAction } from "@/components/dashboard/DashboardShell"
+import ProfileDrawer from "@/components/dashboard/ProfileDrawer"
+import { EmptyRow, FilterSelect, RowAction, RowActions, TablePagination, TableToolbar, usePaged } from "@/components/dashboard/table"
+import Drawer from "@/components/dashboard/Drawer"
+import {
+  BarChart, FullPageSpinner, IconDot, ListRow, LoadError, Panel, PanelLink, Ring, Spinner,
+  StatCard, StatGrid, WelcomeAction, WelcomeCard,
+} from "@/components/dashboard/ui"
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -34,7 +38,7 @@ interface DashboardStats {
 }
 
 interface SchoolRow {
-  _id: string
+  id: string
   name: string
   email: string
   status: "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
@@ -83,6 +87,11 @@ export default function SuperAdminDashboard() {
   const [editForm, setEditForm] = useState({ name: "", email: "", address: "", phone: "", status: "PENDING" })
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [schoolSearch, setSchoolSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState("")
+  const [planFilter, setPlanFilter] = useState("")
+  const [showProfile, setShowProfile] = useState(false)
+  const [myPicture, setMyPicture] = useState("")
 
   useEffect(() => {
     if (status === "loading") return
@@ -94,7 +103,7 @@ export default function SuperAdminDashboard() {
     setDataLoading(true)
     setLoadError(null)
     try {
-      const res = await fetch("/api/admin/overview")
+      const res = await apiFetch("/admin/overview")
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
         throw new Error(body.error || `Request failed (${res.status})`)
@@ -126,7 +135,7 @@ export default function SuperAdminDashboard() {
     setActionBusy(true)
     setActionError(null)
     try {
-      const res = await fetch("/api/schools", {
+      const res = await apiFetch("/schools", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -154,7 +163,7 @@ export default function SuperAdminDashboard() {
     setActionBusy(true)
     setActionError(null)
     try {
-      const res = await fetch(`/api/schools/${id}`, {
+      const res = await apiFetch(`/schools/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -172,7 +181,7 @@ export default function SuperAdminDashboard() {
     }
   }
 
-  const changeStatus = (s: SchoolRow, status: SchoolRow["status"]) => patchSchool(s._id, { status })
+  const changeStatus = (s: SchoolRow, status: SchoolRow["status"]) => patchSchool(s.id, { status })
 
   const openEditSchool = (s: SchoolRow) => {
     setSelectedSchool(s)
@@ -181,155 +190,161 @@ export default function SuperAdminDashboard() {
     setShowEditModal(true)
   }
 
-  const handleSignOut = () => signOutToHome()
+  const schools = data?.schools ?? []
+  const pendingSchools = schools.filter((s) => s.status === "PENDING")
+  const sq = schoolSearch.trim().toLowerCase()
+  const filteredSchools = schools.filter((s) =>
+    (!sq || s.name.toLowerCase().includes(sq) || s.email.toLowerCase().includes(sq)) &&
+    (!statusFilter || s.status === statusFilter) &&
+    (!planFilter || s.plan === planFilter))
+  const schoolsPage = usePaged(filteredSchools)
 
-  const menuItems = [
-    { id: "overview", label: "Main Overview", icon: ChartBarIcon, href: "#overview" },
-    { id: "revenue", label: "Revenue Analytics", icon: CurrencyDollarIcon, href: "#revenue" },
-    { id: "schools", label: "School Management", icon: BuildingOfficeIcon, href: "#schools" },
+  useEffect(() => {
+    if (status !== "authenticated") return
+    apiFetch("/users/me").then((r) => (r.ok ? r.json() : null)).then((u) => setMyPicture(u?.profilePicture || "")).catch(() => {})
+  }, [status])
+
+  // Header search: quick actions plus every school by name.
+  const quickActions: QuickAction[] = [
+    { id: "add-school", label: "Register a school", group: "Quick actions", icon: PlusIcon, suggested: true, keywords: "new add create",
+      run: () => { setActiveSection("schools"); setActionError(null); setShowAddSchoolForm(true) } },
+    { id: "review", label: "Review pending applications", group: "Quick actions", icon: ClockIcon, suggested: pendingSchools.length > 0,
+      hint: `${pendingSchools.length} waiting`, keywords: "approve pending",
+      run: () => { setActiveSection("schools"); setStatusFilter("PENDING") } },
+    ...(["7days", "30days", "year"] as RangeKey[]).map((r) => ({
+      id: `rev-${r}`, label: `Revenue: ${r === "7days" ? "last 7 days" : r === "30days" ? "last 30 days" : "this year"}`, group: "Quick actions",
+      icon: CurrencyDollarIcon, keywords: "money payments income", run: () => { setActiveSection("revenue"); setRevenueFilter(r) },
+    })),
+    ...schools.map((sc) => ({
+      id: `school-${sc.id}`, label: sc.name, group: "Schools", icon: BuildingOfficeIcon, hint: `${sc.status.toLowerCase()} · ${sc.email}`, keywords: sc.email,
+      run: () => { setActiveSection("schools"); setSelectedSchool(sc); setShowViewModal(true) },
+    })),
   ]
 
-  if (status === "loading") {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
-      </div>
-    )
+  const menuItems = [
+    { id: "overview", label: "Overview", icon: Squares2X2Icon },
+    { id: "schools", label: "Schools", icon: BuildingOfficeIcon, badge: pendingSchools.length },
+    { id: "revenue", label: "Revenue", icon: CurrencyDollarIcon },
+  ]
+  const SECTION_TITLES: Record<string, string> = {
+    overview: "Dashboard",
+    schools: "School management",
+    revenue: "Revenue analytics",
   }
 
+  if (status !== "authenticated") return <FullPageSpinner />
+
   const RangeButtons = () => (
-    <div className="flex items-center space-x-2">
+    <div className="inline-flex rounded-full bg-white p-1 shadow-sm ring-1 ring-slate-900/5">
       {(["7days", "30days", "year"] as RangeKey[]).map((r) => (
         <button key={r} onClick={() => setRevenueFilter(r)}
-          className={`px-4 py-2 rounded-lg font-medium transition-colors ${revenueFilter === r ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"}`}>
+          className={`rounded-full px-4 py-1.5 text-sm font-bold transition-colors ${revenueFilter === r ? "bg-indigo-600 text-white shadow" : "text-slate-600 hover:text-indigo-600"}`}>
           {r === "7days" ? "7 Days" : r === "30days" ? "30 Days" : "Year"}
         </button>
       ))}
     </div>
   )
 
+  const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center">
-              <div className="flex-shrink-0">
-                <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center">
-                  <BuildingOfficeIcon className="h-5 w-5 text-white" />
-                </div>
-              </div>
-              <div className="ml-4">
-                <h1 className="text-xl font-semibold text-gray-900">TSMS Super Admin</h1>
-                <p className="text-sm text-gray-500">Platform Management Dashboard</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-4">
-              <LanguageToggle />
-              <div className="h-10 w-10 rounded-full bg-blue-600 flex items-center justify-center">
-                <span className="text-white text-sm font-medium">{session?.user?.name?.charAt(0) || "A"}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex">
-        {/* Sidebar */}
-        <div className="fixed top-16 left-0 z-50 w-64 bg-blue-600 shadow-lg h-[calc(100vh-4rem)]">
-          <div className="flex h-full flex-col">
-            <nav className="flex-1 px-4 py-4 space-y-2">
-              {menuItems.map((item) => {
-                const Icon = item.icon
-                return (
-                  <Link key={item.id} href={item.href} onClick={() => setActiveSection(item.id)}
-                    className={`group flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors ${activeSection === item.id ? "bg-white text-blue-600" : "text-white hover:bg-blue-700 hover:text-white"}`}>
-                    <Icon className="mr-3 h-5 w-5" />
-                    {item.label}
-                  </Link>
-                )
-              })}
-            </nav>
-            <div className="p-4 border-t border-blue-700">
-              <button onClick={handleSignOut} className="flex w-full items-center px-3 py-2 text-sm font-medium text-white rounded-lg hover:bg-red-500 hover:text-white transition-colors">
-                <ArrowRightOnRectangleIcon className="mr-3 h-5 w-5" />
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Content */}
-        <div className="pl-64 flex-1">
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-
+    <DashboardShell
+      role="Super admin"
+      nav={menuItems}
+      active={activeSection}
+      onNavigate={setActiveSection}
+      title={SECTION_TITLES[activeSection]}
+      subtitle="Every school on the TSMS platform"
+      user={{ name: session?.user?.name ?? "Admin", picture: myPicture }}
+      onProfileClick={() => setShowProfile(true)}
+      actions={quickActions}
+    >
+      {showProfile && (
+        <ProfileDrawer
+          name={session?.user?.name ?? "Admin"}
+          role="Super admin"
+          picture={myPicture}
+          onPictureChange={setMyPicture}
+          details={[{ label: "Schools", value: schools.length }, { label: "Pending", value: pendingSchools.length }]}
+          onClose={() => setShowProfile(false)}
+        />
+      )}
             {dataLoading ? (
-              <div className="flex items-center justify-center py-32">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-              </div>
+              <Spinner />
             ) : loadError ? (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-8 text-center">
-                <ExclamationTriangleIcon className="h-10 w-10 text-red-500 mx-auto mb-3" />
-                <p className="text-sm font-medium text-red-800 mb-4">{loadError}</p>
-                <button onClick={loadData} className="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors">Retry</button>
-              </div>
+              <LoadError message={loadError} onRetry={loadData} />
             ) : (
             <>
 
-            {/* ── Main Overview ── */}
+            {/* ── Overview ── */}
             {activeSection === "overview" && stats && (
-              <div className="space-y-6">
-                <h3 className="text-2xl font-bold text-gray-900 mb-6">Platform Overview</h3>
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <div className="min-w-0 space-y-6">
+                  <WelcomeCard
+                    name={session?.user?.name ?? "Admin"}
+                    action={pendingSchools.length > 0 ? <WelcomeAction onClick={() => setActiveSection("schools")}>Review applications</WelcomeAction> : undefined}
+                  >
+                    {pendingSchools.length > 0
+                      ? <>You have <strong className="text-indigo-700">{pendingSchools.length} school {pendingSchools.length === 1 ? "application" : "applications"}</strong> waiting for approval.</>
+                      : <>All school applications have been reviewed. Here is how the platform is doing.</>}
+                  </WelcomeCard>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                  {[
-                    { label: "Total Schools", value: stats.totalSchools.toLocaleString(), icon: BuildingOfficeIcon, color: "text-blue-600" },
-                    { label: "Approved Schools", value: stats.approvedSchools.toLocaleString(), icon: CheckCircleIcon, color: "text-green-600" },
-                    { label: "Pending Approval", value: stats.pendingSchools.toLocaleString(), icon: ClockIcon, color: "text-yellow-600" },
-                    { label: "Total Students", value: stats.totalStudents.toLocaleString(), icon: AcademicCapIcon, color: "text-purple-600" },
-                    { label: "Active Subscriptions", value: stats.activeSubscriptions.toLocaleString(), icon: CreditCardIcon, color: "text-indigo-600" },
-                    { label: "Monthly Revenue", value: fmtMoney(stats.monthlyRevenue), icon: CurrencyDollarIcon, color: "text-green-600" },
-                  ].map((card) => {
-                    const Icon = card.icon
-                    return (
-                      <div key={card.label} className="bg-white rounded-lg shadow p-6">
-                        <div className="flex items-center">
-                          <Icon className={`h-8 w-8 ${card.color}`} />
-                          <div className="ml-4">
-                            <p className="text-sm font-medium text-gray-600">{card.label}</p>
-                            <p className="text-2xl font-semibold text-gray-900">{card.value}</p>
-                          </div>
-                        </div>
+                  <StatGrid>
+                    <StatCard label="Schools" value={stats.totalSchools.toLocaleString()} icon={BuildingOfficeIcon} tone="indigo" hint={`${stats.approvedSchools} approved`} />
+                    <StatCard label="Students" value={stats.totalStudents.toLocaleString()} icon={AcademicCapIcon} tone="sky" />
+                    <StatCard label="Active subscriptions" value={stats.activeSubscriptions.toLocaleString()} icon={CreditCardIcon} tone="violet" />
+                    <StatCard label="Revenue this month" value={fmtMoney(stats.monthlyRevenue)} icon={CurrencyDollarIcon} tone="emerald" />
+                  </StatGrid>
+
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                    <Panel title="New schools this year">
+                      <BarChart data={growthData.map((g) => ({ label: g.label, value: g.registering }))} empty="No schools registered this year." />
+                    </Panel>
+                    <Panel title="Platform health">
+                      <div className="grid grid-cols-2 gap-y-6">
+                        <Ring value={pct(stats.approvedSchools, stats.totalSchools)} label="Schools approved" />
+                        <Ring value={pct(stats.activeSubscriptions, stats.totalSchools)} label="Active subscription" />
+                        <Ring value={pct(schools.filter((s) => s.plan === "PAID").length, schools.length)} label="On a paid plan" />
+                        <Ring value={pct(stats.suspendedSchools, stats.totalSchools)} label="Suspended" />
                       </div>
-                    )
-                  })}
+                    </Panel>
+                  </div>
                 </div>
 
-                {/* New school registrations (this year) */}
-                <div className="bg-white rounded-lg shadow p-6">
-                  <h4 className="text-lg font-medium text-gray-900 mb-6">New School Registrations — This Year</h4>
-                  <div className="relative h-80">
-                    <div className="absolute bottom-8 left-0 right-0 h-px bg-gray-300"></div>
-                    <div className="absolute inset-0 px-2 pb-8">
-                      <div className="relative h-full flex items-end justify-between">
-                        {growthData.map((item, index) => {
-                          const maxValue = Math.max(1, ...growthData.map((d) => d.registering))
-                          const h = (item.registering / maxValue) * 240
-                          return (
-                            <div key={index} className="flex-1 flex flex-col items-center justify-end relative group">
-                              <div className="bg-blue-600 hover:bg-blue-700 transition-colors rounded-t w-6" style={{ height: `${h}px` }}>
-                                <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                                  {item.registering}
-                                </div>
-                              </div>
-                              <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-xs text-gray-600">{item.label}</div>
-                            </div>
-                          )
-                        })}
+                <div className="space-y-6">
+                  <Panel title="Waiting for approval" action={<PanelLink onClick={() => setActiveSection("schools")}>See all</PanelLink>}>
+                    {pendingSchools.length === 0 ? (
+                      <p className="py-6 text-center text-sm text-slate-400">Nothing waiting. Nice work!</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {pendingSchools.slice(0, 5).map((s) => (
+                          <ListRow key={s.id}
+                            leading={<Avatar name={s.name} className="h-10 w-10 text-xs" />}
+                            title={s.name}
+                            sub={`Applied ${String(s.createdAt).slice(0, 10)}`}
+                            trailing={
+                              <button disabled={actionBusy} onClick={() => changeStatus(s, "APPROVED")}
+                                className="rounded-full bg-emerald-500 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-600 disabled:opacity-50">
+                                Approve
+                              </button>
+                            } />
+                        ))}
                       </div>
+                    )}
+                  </Panel>
+
+                  <Panel title="Recently joined" action={<PanelLink onClick={() => setActiveSection("schools")}>See all</PanelLink>}>
+                    <div className="space-y-2.5">
+                      {[...schools].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 4).map((s) => (
+                        <ListRow key={s.id}
+                          leading={<IconDot icon={BuildingOfficeIcon} tone={s.status === "APPROVED" ? "indigo" : s.status === "PENDING" ? "amber" : "rose"} />}
+                          title={s.name}
+                          sub={`${s.students.toLocaleString()} students · ${s.plan === "PAID" ? "Paid" : "Free"} plan`}
+                          trailing={<span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[s.status]}`}>{s.status}</span>} />
+                      ))}
+                      {schools.length === 0 && <p className="py-6 text-center text-sm text-slate-400">No schools yet.</p>}
                     </div>
-                  </div>
+                  </Panel>
                 </div>
               </div>
             )}
@@ -337,75 +352,27 @@ export default function SuperAdminDashboard() {
             {/* ── Revenue Analytics ── */}
             {activeSection === "revenue" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Revenue Analytics</h3>
+                <div className="flex justify-end">
                   <RangeButtons />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <CurrencyDollarIcon className="h-8 w-8 text-green-600" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Total Revenue</p>
-                        <p className="text-2xl font-semibold text-gray-900">{fmtMoney(totalRevenue)}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <ChartBarIcon className="h-8 w-8 text-blue-600" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Average {revenueFilter === "7days" ? "Daily" : revenueFilter === "30days" ? "Weekly" : "Monthly"}</p>
-                        <p className="text-2xl font-semibold text-gray-900">{fmtMoney(Math.round(averageRevenue))}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <ArrowTrendingUpIcon className="h-8 w-8 text-purple-600" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Active Subscriptions</p>
-                        <p className="text-2xl font-semibold text-gray-900">{stats?.activeSubscriptions ?? 0}</p>
-                      </div>
-                    </div>
-                  </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <StatCard label="Total revenue" value={fmtMoney(totalRevenue)} icon={CurrencyDollarIcon} tone="emerald" />
+                  <StatCard label={`Average per ${revenueFilter === "7days" ? "day" : revenueFilter === "30days" ? "week" : "month"}`} value={fmtMoney(Math.round(averageRevenue))} icon={ChartBarIcon} tone="indigo" />
+                  <StatCard label="Active subscriptions" value={stats?.activeSubscriptions ?? 0} icon={ArrowTrendingUpIcon} tone="violet" />
                 </div>
 
-                {/* Revenue Chart */}
-                <div className="bg-white rounded-lg shadow p-6">
-                  <h4 className="text-lg font-medium text-gray-900 mb-6">
-                    Revenue {revenueFilter === "7days" ? "Last 7 Days" : revenueFilter === "30days" ? "Last 30 Days" : "This Year"}
-                  </h4>
-                  <div className="relative h-80">
-                    <div className="absolute inset-0 flex items-end justify-between px-2">
-                      {currentRevenueData.map((item, index) => {
-                        const maxValue = Math.max(1, ...currentRevenueData.map((d) => d.revenue))
-                        const h = (item.revenue / maxValue) * 240
-                        return (
-                          <div key={index} className="flex-1 flex flex-col items-center group">
-                            <div className="w-full max-w-[60px] relative">
-                              <div className="bg-blue-600 hover:bg-blue-700 transition-colors rounded-t" style={{ height: `${Math.max(h, 4)}px` }}>
-                                <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                                  {fmtMoney(item.revenue)}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="mt-2 text-xs text-gray-600 text-center">{item.label}</div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
+                <Panel title={`Revenue — ${revenueFilter === "7days" ? "last 7 days" : revenueFilter === "30days" ? "last 30 days" : "this year"}`}>
+                  <BarChart data={currentRevenueData.map((r) => ({ label: r.label, value: r.revenue }))} format={fmtMoney} height={220} empty="No revenue recorded for this period." />
+                </Panel>
 
                 {/* Revenue Details Table */}
-                <div className="bg-white rounded-lg shadow overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
                   <div className="px-6 py-4 border-b border-gray-200">
                     <h4 className="text-lg font-medium text-gray-900">Revenue Details</h4>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-200">
+                    <table className="dash-table min-w-full divide-y divide-gray-200">
                       <thead className="bg-gray-50">
                         <tr>
                           <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -450,10 +417,10 @@ export default function SuperAdminDashboard() {
             {/* ── School Management ── */}
             {activeSection === "schools" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">School Management</h3>
-                  <button onClick={() => { setShowAddSchoolForm(!showAddSchoolForm); setActionError(null) }}
-                    className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <p className="text-sm text-slate-500">Approve, edit and suspend schools.</p>
+                  <button onClick={() => { setShowAddSchoolForm(true); setActionError(null) }}
+                    className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors">
                     <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                     </svg>
@@ -465,52 +432,55 @@ export default function SuperAdminDashboard() {
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-700">{actionError}</div>
                 )}
 
-                {/* Add School Form */}
+                {/* Add School */}
                 {showAddSchoolForm && (
-                  <div className="bg-white rounded-lg shadow p-6 border border-blue-200">
-                    <div className="flex justify-between items-center mb-6">
-                      <h4 className="text-lg font-semibold text-gray-900">Register New School</h4>
-                      <button onClick={() => setShowAddSchoolForm(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="w-6 h-6" /></button>
-                    </div>
-                    <form className="space-y-6" onSubmit={submitAddSchool}>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <Drawer title="Register a school" subtitle="The school starts as pending until you approve it." onClose={() => setShowAddSchoolForm(false)}>
+                    <form id="add-school" className="space-y-5" onSubmit={submitAddSchool}>
+                      <div>
+                        <label htmlFor="as-name" className="mb-1.5 block">School name <span className="text-rose-500">*</span></label>
+                        <input id="as-name" type="text" required value={addForm.name} onChange={(e) => setAddForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3.5 py-2.5" placeholder="e.g. Green Hills Academy" />
+                      </div>
+                      <div>
+                        <label htmlFor="as-email" className="mb-1.5 block">School email <span className="text-rose-500">*</span></label>
+                        <input id="as-email" type="email" required value={addForm.email} onChange={(e) => setAddForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3.5 py-2.5" placeholder="office@school.rw" />
+                      </div>
+                      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                         <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-2">School Name *</label>
-                          <input type="text" required value={addForm.name} onChange={(e) => setAddForm((f) => ({ ...f, name: e.target.value }))}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" placeholder="Enter school name" />
+                          <label htmlFor="as-phone" className="mb-1.5 block">Phone</label>
+                          <input id="as-phone" type="tel" value={addForm.phone} onChange={(e) => setAddForm((f) => ({ ...f, phone: e.target.value }))} className="w-full px-3.5 py-2.5" placeholder="+250 7…" />
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-2">School Email *</label>
-                          <input type="email" required value={addForm.email} onChange={(e) => setAddForm((f) => ({ ...f, email: e.target.value }))}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" placeholder="admin@school.edu" />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-2">Phone Number</label>
-                          <input type="tel" value={addForm.phone} onChange={(e) => setAddForm((f) => ({ ...f, phone: e.target.value }))}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" placeholder="+250 7…" />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-2">Address</label>
-                          <input type="text" value={addForm.address} onChange={(e) => setAddForm((f) => ({ ...f, address: e.target.value }))}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500" placeholder="District, Sector" />
+                          <label htmlFor="as-address" className="mb-1.5 block">Address</label>
+                          <input id="as-address" type="text" value={addForm.address} onChange={(e) => setAddForm((f) => ({ ...f, address: e.target.value }))} className="w-full px-3.5 py-2.5" placeholder="District, Sector" />
                         </div>
                       </div>
-                      <p className="text-xs text-gray-500">New schools are created with <span className="font-medium">PENDING</span> status and can be approved from the table below.</p>
-                      <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
-                        <button type="button" onClick={() => setShowAddSchoolForm(false)} className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
-                        <button type="submit" disabled={actionBusy} className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50">{actionBusy ? "Saving…" : "Register School"}</button>
+                      {actionError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{actionError}</p>}
+                      <div className="drawer-actions flex justify-end gap-3">
+                        <button type="button" onClick={() => setShowAddSchoolForm(false)} className="rounded-full bg-slate-100 px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-200">Cancel</button>
+                        <button type="submit" disabled={actionBusy} className="rounded-full bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-500/30 hover:bg-indigo-700 disabled:opacity-50">{actionBusy ? "Saving…" : "Register school"}</button>
                       </div>
                     </form>
-                  </div>
+                  </Drawer>
                 )}
 
                 {/* Schools Table */}
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                  <div className="px-6 py-4 border-b border-gray-100 bg-gray-50">
-                    <h2 className="text-lg font-semibold text-gray-900">All Schools ({data?.schools.length ?? 0})</h2>
-                  </div>
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="All schools"
+                    count={schools.length}
+                    search={schoolSearch}
+                    onSearch={setSchoolSearch}
+                    placeholder="Search by name or email…"
+                    filters={<>
+                      <FilterSelect label="Status" value={statusFilter} onChange={setStatusFilter}
+                        options={["PENDING", "APPROVED", "SUSPENDED", "REJECTED"].map((v) => ({ value: v, label: v.charAt(0) + v.slice(1).toLowerCase() }))} />
+                      <FilterSelect label="Plan" value={planFilter} onChange={setPlanFilter}
+                        options={[{ value: "FREE", label: "Free" }, { value: "PAID", label: "Paid" }]} />
+                    </>}
+                    onClear={schoolSearch || statusFilter || planFilter ? () => { setSchoolSearch(""); setStatusFilter(""); setPlanFilter("") } : undefined}
+                  />
                   <div className="overflow-x-auto">
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50/50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">School</th>
@@ -521,13 +491,11 @@ export default function SuperAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {(data?.schools ?? []).map((school) => (
-                          <tr key={school._id} className="hover:bg-gray-50 transition-colors">
+                        {schoolsPage.items.map((school) => (
+                          <tr key={school.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center">
-                                <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center">
-                                  <span className="text-sm font-medium text-blue-600">{school.name.charAt(0)}</span>
-                                </div>
+                                <Avatar name={school.name} className="h-10 w-10 text-xs" />
                                 <div className="ml-4">
                                   <div className="text-sm font-medium text-gray-900">{school.name}</div>
                                   <div className="text-sm text-gray-500">{school.email}</div>
@@ -544,130 +512,116 @@ export default function SuperAdminDashboard() {
                               <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${school.plan === "PAID" ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-800"}`}>{school.plan}</span>
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                              <div className="flex items-center justify-end space-x-2">
-                                <button onClick={() => { setSelectedSchool(school); setShowViewModal(true) }} className="px-3 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors">View</button>
-                                <button onClick={() => openEditSchool(school)} className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-50 rounded-md hover:bg-gray-100 transition-colors">Edit</button>
+                              <RowActions>
+                                <RowAction kind="view" onClick={() => { setSelectedSchool(school); setShowViewModal(true) }} />
+                                <RowAction kind="edit" onClick={() => openEditSchool(school)} />
                                 {school.status === "PENDING" && (
                                   <>
-                                    <button disabled={actionBusy} onClick={() => changeStatus(school, "APPROVED")} className="px-3 py-1 text-xs font-medium text-green-600 bg-green-50 rounded-md hover:bg-green-100 transition-colors disabled:opacity-50">Approve</button>
-                                    <button disabled={actionBusy} onClick={() => changeStatus(school, "REJECTED")} className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-100 rounded-md hover:bg-gray-200 transition-colors disabled:opacity-50">Reject</button>
+                                    <RowAction kind="approve" onClick={() => changeStatus(school, "APPROVED")} disabled={actionBusy} />
+                                    <RowAction kind="reject" onClick={() => changeStatus(school, "REJECTED")} disabled={actionBusy} />
                                   </>
                                 )}
                                 {school.status === "APPROVED" && (
-                                  <button disabled={actionBusy} onClick={() => changeStatus(school, "SUSPENDED")} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors disabled:opacity-50">Suspend</button>
+                                  <RowAction kind="suspend" onClick={() => changeStatus(school, "SUSPENDED")} disabled={actionBusy} />
                                 )}
                                 {(school.status === "SUSPENDED" || school.status === "REJECTED") && (
-                                  <button disabled={actionBusy} onClick={() => changeStatus(school, "APPROVED")} className="px-3 py-1 text-xs font-medium text-green-600 bg-green-50 rounded-md hover:bg-green-100 transition-colors disabled:opacity-50">Reactivate</button>
+                                  <RowAction kind="reactivate" onClick={() => changeStatus(school, "APPROVED")} disabled={actionBusy} />
                                 )}
-                              </div>
+                              </RowActions>
                             </td>
                           </tr>
                         ))}
-                        {(data?.schools.length ?? 0) === 0 && (
-                          <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-gray-400">No schools registered yet.</td></tr>
+                        {filteredSchools.length === 0 && (
+                          <EmptyRow colSpan={5}>{schools.length === 0 ? "No schools registered yet." : "No schools match these filters."}</EmptyRow>
                         )}
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination paged={schoolsPage} noun="schools" />
                 </div>
 
                 {/* View School Modal */}
                 {showViewModal && selectedSchool && (
-                  <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 shadow-lg rounded-lg bg-white">
-                      <div className="flex justify-between items-center mb-4">
-                        <h3 className="text-lg font-semibold text-gray-900">School Details</h3>
-                        <button onClick={() => setShowViewModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="w-6 h-6" /></button>
+                  <Drawer title="School Details" onClose={() => setShowViewModal(false)} size="md">
+                  <div className="space-y-4">
+                    <div className="flex items-center space-x-4 pb-4 border-b">
+                      <div className="h-16 w-16 rounded-full bg-indigo-100 flex items-center justify-center">
+                        <span className="text-2xl font-bold text-indigo-600">{selectedSchool.name.charAt(0)}</span>
                       </div>
-                      <div className="space-y-4">
-                        <div className="flex items-center space-x-4 pb-4 border-b">
-                          <div className="h-16 w-16 rounded-full bg-blue-100 flex items-center justify-center">
-                            <span className="text-2xl font-bold text-blue-600">{selectedSchool.name.charAt(0)}</span>
-                          </div>
-                          <div>
-                            <h4 className="text-xl font-semibold text-gray-900">{selectedSchool.name}</h4>
-                            <p className="text-gray-600">{selectedSchool.email}</p>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-4">
-                          <div>
-                            <label className="text-sm font-medium text-gray-500">Status</label>
-                            <p className="mt-1"><span className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${STATUS_BADGE[selectedSchool.status]}`}>{selectedSchool.status}</span></p>
-                          </div>
-                          <div>
-                            <label className="text-sm font-medium text-gray-500">Students</label>
-                            <p className="mt-1 text-sm text-gray-900">{selectedSchool.students.toLocaleString()}</p>
-                          </div>
-                          <div>
-                            <label className="text-sm font-medium text-gray-500">Subscription Plan</label>
-                            <p className="mt-1"><span className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${selectedSchool.plan === "PAID" ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-800"}`}>{selectedSchool.plan}</span></p>
-                          </div>
-                          <div>
-                            <label className="text-sm font-medium text-gray-500">Registered</label>
-                            <p className="mt-1 text-sm text-gray-900">{String(selectedSchool.createdAt).slice(0, 10)}</p>
-                          </div>
-                        </div>
+                      <div>
+                        <h4 className="text-xl font-semibold text-gray-900">{selectedSchool.name}</h4>
+                        <p className="text-gray-600">{selectedSchool.email}</p>
                       </div>
-                      <div className="mt-6 flex justify-end">
-                        <button onClick={() => setShowViewModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-sm font-medium text-gray-500">Status</label>
+                        <p className="mt-1"><span className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${STATUS_BADGE[selectedSchool.status]}`}>{selectedSchool.status}</span></p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-gray-500">Students</label>
+                        <p className="mt-1 text-sm text-gray-900">{selectedSchool.students.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-gray-500">Subscription Plan</label>
+                        <p className="mt-1"><span className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${selectedSchool.plan === "PAID" ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-800"}`}>{selectedSchool.plan}</span></p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium text-gray-500">Registered</label>
+                        <p className="mt-1 text-sm text-gray-900">{String(selectedSchool.createdAt).slice(0, 10)}</p>
                       </div>
                     </div>
                   </div>
+                  <div className="drawer-actions flex justify-end">
+                    <button onClick={() => setShowViewModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
+                  </div>
+                  </Drawer>
                 )}
 
                 {/* Edit School Modal */}
                 {showEditModal && selectedSchool && (
-                  <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-2/3 shadow-lg rounded-lg bg-white">
-                      <div className="flex justify-between items-center mb-4">
-                        <h3 className="text-lg font-semibold text-gray-900">Edit School</h3>
-                        <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="w-6 h-6" /></button>
+                  <Drawer title="Edit School" onClose={() => setShowEditModal(false)} size="lg">
+                  <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); patchSchool(selectedSchool.id, { name: editForm.name, email: editForm.email, address: editForm.address || undefined, phone: editForm.phone || undefined, status: editForm.status }) }}>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">School Name</label>
+                        <input type="text" value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
-                      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); patchSchool(selectedSchool._id, { name: editForm.name, email: editForm.email, address: editForm.address || undefined, phone: editForm.phone || undefined, status: editForm.status }) }}>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">School Name</label>
-                            <input type="text" value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                            <input type="email" value={editForm.email} onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                            <select value={editForm.status} onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-                              <option value="APPROVED">Approved</option>
-                              <option value="PENDING">Pending</option>
-                              <option value="SUSPENDED">Suspended</option>
-                              <option value="REJECTED">Rejected</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                            <input type="tel" value={editForm.phone} onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))} placeholder="Leave blank to keep" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
-                            <input type="text" value={editForm.address} onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))} placeholder="Leave blank to keep" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                          </div>
-                        </div>
-                        {actionError && <p className="text-sm text-red-600">{actionError}</p>}
-                        <div className="flex justify-end space-x-3 pt-4 border-t">
-                          <button type="button" onClick={() => setShowEditModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
-                          <button type="submit" disabled={actionBusy} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50">{actionBusy ? "Saving…" : "Save Changes"}</button>
-                        </div>
-                      </form>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                        <input type="email" value={editForm.email} onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+                        <select value={editForm.status} onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                          <option value="APPROVED">Approved</option>
+                          <option value="PENDING">Pending</option>
+                          <option value="SUSPENDED">Suspended</option>
+                          <option value="REJECTED">Rejected</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
+                        <input type="tel" value={editForm.phone} onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))} placeholder="Leave blank to keep" className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
+                        <input type="text" value={editForm.address} onChange={(e) => setEditForm((f) => ({ ...f, address: e.target.value }))} placeholder="Leave blank to keep" className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                      </div>
                     </div>
-                  </div>
+                    {actionError && <p className="text-sm text-red-600">{actionError}</p>}
+                    <div className="drawer-actions flex justify-end space-x-3">
+                      <button type="button" onClick={() => setShowEditModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
+                      <button type="submit" disabled={actionBusy} className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">{actionBusy ? "Saving…" : "Save Changes"}</button>
+                    </div>
+                  </form>
+                  </Drawer>
                 )}
               </div>
             )}
 
             </>
             )}
-          </main>
-        </div>
-      </div>
-    </div>
+    </DashboardShell>
   )
 }

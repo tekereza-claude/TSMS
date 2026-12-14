@@ -27,6 +27,14 @@ const schema = z.object({
   SMTP_FROM:   z.string().optional(),
 
   GEMINI_API_KEY: z.string().optional(),
+
+  // Where messages from the public contact form are emailed. Leave unset to turn
+  // the form off (the API then answers 503 and the page offers the email address).
+  CONTACT_INBOX: z.string().email().optional(),
+
+  // OAuth client ID from Google Cloud Console (APIs & Services > Credentials).
+  // Leave unset to turn "Sign in with Google" off.
+  GOOGLE_CLIENT_ID: z.string().optional(),
   // A "-latest" alias keeps working when Google retires a model version.
   GEMINI_MODEL:   z.string().default("gemini-flash-latest"),
 })

@@ -1,13 +1,13 @@
 "use client"
 
-import { useSession } from "next-auth/react"
+import { apiFetch } from "@/lib/api"
+import { useSession } from "@/lib/auth-context"
 import { useRouter } from "next/navigation"
 import { useEffect, useState, useCallback } from "react"
 import { signOutToHome } from "@/lib/auth-client"
 import { availableTerms } from "@/lib/terms"
 import {
   AcademicCapIcon,
-  ArrowRightOnRectangleIcon,
   ChartBarIcon,
   BookOpenIcon,
   UserCircleIcon,
@@ -23,16 +23,22 @@ import {
   PrinterIcon,
   ExclamationTriangleIcon,
   CheckCircleIcon,
-  XMarkIcon,
   BellIcon,
+  Squares2X2Icon,
 } from "@heroicons/react/24/outline"
-import LanguageToggle from "@/components/LanguageToggle"
+import DashboardShell, { DASH_BG, type QuickAction } from "@/components/dashboard/DashboardShell"
+import { TablePagination, usePaged } from "@/components/dashboard/table"
+import ProfileDrawer from "@/components/dashboard/ProfileDrawer"
+import {
+  BarChart, FullPageSpinner, IconDot, ListRow, LoadError, Panel, PanelLink, Ring,
+  StatCard, StatGrid, WelcomeAction, WelcomeCard, panelClass,
+} from "@/components/dashboard/ui"
 import MessageThread, { type ThreadMessage } from "@/components/messaging/MessageThread"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface ConversationWithMessages {
-  _id: string
+  id: string
   otherLastReadAt?: string
   messages: ThreadMessage[]
 }
@@ -86,7 +92,7 @@ const EXAM_MAX = 50
 
 // ─── API types & normalizers ────────────────────────────────────────────────
 
-// Raw shapes returned by GET /api/parents/me (Mongoose lean docs).
+// Raw shapes returned by GET /parents/me on the TSMS API.
 interface RawMark {
   test?: number
   exam?: number
@@ -99,21 +105,21 @@ interface RawMark {
 }
 interface RawDiscipline {
   date: string
-  type: "Merit" | "Demerit"
+  type: "MERIT" | "DEMERIT"
   category: string
   points: number
-  note?: string
-  actionTaken?: string
+  note?: string | null
+  actionTaken?: string | null
   recordedBy?: string
 }
 interface RawFee {
   currency?: string
-  dueDate?: string
+  dueDate?: string | null
   items?: FeeItem[]
   paid?: number
 }
 interface RawChild {
-  _id: string
+  id: string
   firstName: string
   lastName: string
   email?: string
@@ -125,7 +131,7 @@ interface RawChild {
 }
 
 async function fetchJson(url: string) {
-  const res = await fetch(url)
+  const res = await apiFetch(url)
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new Error(body.error || `Request failed (${res.status})`)
@@ -135,7 +141,7 @@ async function fetchJson(url: string) {
 
 function normalizeChild(c: RawChild): Child {
   return {
-    id: String(c._id),
+    id: c.id,
     firstName: c.firstName,
     lastName: c.lastName,
     class: c.class?.name ?? "—",
@@ -161,11 +167,11 @@ function normalizeMark(m: RawMark): Mark {
 function normalizeDiscipline(d: RawDiscipline): DisciplineRecord {
   return {
     date: typeof d.date === "string" ? d.date.slice(0, 10) : String(d.date),
-    type: d.type,
+    type: d.type === "MERIT" ? "Merit" : "Demerit",
     category: d.category,
     points: d.points,
     note: d.note ?? "",
-    actionTaken: d.actionTaken,
+    actionTaken: d.actionTaken ?? undefined,
     recordedBy: d.recordedBy ?? "School",
   }
 }
@@ -278,7 +284,7 @@ function gradeInfo(score: number, max: number) {
   const pct = (score / max) * 100
   if (pct >= 90) return { label: "A+", color: "text-emerald-700 bg-emerald-100", bar: "bg-emerald-500" }
   if (pct >= 80) return { label: "A", color: "text-green-700 bg-green-100", bar: "bg-green-500" }
-  if (pct >= 70) return { label: "B", color: "text-blue-700 bg-blue-100", bar: "bg-blue-500" }
+  if (pct >= 70) return { label: "B", color: "text-indigo-700 bg-indigo-100", bar: "bg-indigo-500" }
   if (pct >= 60) return { label: "C", color: "text-yellow-700 bg-yellow-100", bar: "bg-yellow-500" }
   if (pct >= 50) return { label: "D", color: "text-orange-700 bg-orange-100", bar: "bg-orange-500" }
   return { label: "F", color: "text-red-700 bg-red-100", bar: "bg-red-500" }
@@ -307,28 +313,14 @@ export default function ParentDashboard() {
   // "My Profile" — self-service avatar for the logged-in parent
   const [showProfileModal, setShowProfileModal] = useState(false)
   const [myProfilePicture, setMyProfilePicture] = useState("")
-  const [profileSaving, setProfileSaving] = useState(false)
 
   useEffect(() => {
     if (status !== "authenticated") return
-    fetchJson("/api/users/me")
+    fetchJson("/users/me")
       .then((u) => setMyProfilePicture(u?.profilePicture || ""))
       .catch(() => {})
   }, [status])
 
-  const saveMyProfilePicture = async (dataUrl: string) => {
-    setProfileSaving(true)
-    try {
-      const res = await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profilePicture: dataUrl || null }),
-      })
-      if (res.ok) setMyProfilePicture(dataUrl)
-    } finally {
-      setProfileSaving(false)
-    }
-  }
 
   // Children + their marks/discipline/fees, loaded from /api/parents/me
   const [children, setChildren] = useState<Child[]>([])
@@ -345,12 +337,12 @@ export default function ParentDashboard() {
   const [messageSending, setMessageSending] = useState(false)
 
   // Notifications (real, persisted via /api/notifications)
-  interface NotificationItem { _id: string; title: string; body: string; read: boolean; createdAt: string }
+  interface NotificationItem { id: string; title: string; body: string; read: boolean; createdAt: string }
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [unreadNotifCount, setUnreadNotifCount] = useState(0)
 
   const loadNotifications = useCallback(() => {
-    fetch("/api/notifications")
+    apiFetch("/notifications")
       .then((r) => (r.ok ? r.json() : { notifications: [], unreadCount: 0 }))
       .then((data) => {
         setNotifications(Array.isArray(data.notifications) ? data.notifications : [])
@@ -361,7 +353,7 @@ export default function ParentDashboard() {
 
   const markAllNotificationsRead = async () => {
     try {
-      await fetch("/api/notifications/mark-all-read", { method: "PATCH" })
+      await apiFetch("/notifications/mark-all-read", { method: "PATCH" })
       loadNotifications()
     } catch {
       // non-critical
@@ -377,7 +369,7 @@ export default function ParentDashboard() {
   // Load the parent's conversation with their school
   const loadConversation = useCallback(() => {
     setMessagesLoading(true)
-    fetch("/api/conversations")
+    apiFetch("/conversations")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setConversation(data))
       .catch(() => { })
@@ -391,7 +383,7 @@ export default function ParentDashboard() {
 
   useEffect(() => {
     if (status !== "authenticated") return
-    fetch("/api/schools/me")
+    apiFetch("/schools/me")
       .then((r) => (r.ok ? r.json() : null))
       .then((s) => setCurrentTerm(s?.currentTerm || "Term 1"))
       .catch(() => {})
@@ -406,11 +398,11 @@ export default function ParentDashboard() {
 
   useEffect(() => {
     if (activeSection !== "messages" || !conversation || !messagesUnread) return
-    fetch(`/api/conversations/${conversation._id}/read`, { method: "PATCH" })
+    apiFetch(`/conversations/${conversation.id}/read`, { method: "PATCH" })
       .then(() => setConversation((prev) => (prev ? { ...prev, otherLastReadAt: new Date().toISOString() } : prev)))
       .catch(() => { })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, conversation?._id, messagesUnread])
+  }, [activeSection, conversation?.id, messagesUnread])
 
   useEffect(() => {
     if (status !== "authenticated") return
@@ -426,8 +418,8 @@ export default function ParentDashboard() {
         setLoadError(null)
         try {
           const [me, clusters] = await Promise.all([
-            fetchJson("/api/parents/me"),
-            fetchJson("/api/careers").catch(() => []),
+            fetchJson("/parents/me"),
+            fetchJson("/careers").catch(() => []),
           ])
           if (cancelled) return
           setCareerClusters((clusters as RawCluster[]).map(normalizeCluster))
@@ -436,7 +428,7 @@ export default function ParentDashboard() {
           const discMap: Record<string, DisciplineRecord[]> = {}
           const feeMap: Record<string, FeeAccount | undefined> = {}
           raw.forEach((c) => {
-            const id = String(c._id)
+            const id = c.id
             marksMap[id] = (c.marks ?? []).map(normalizeMark)
             discMap[id] = (c.discipline ?? []).map(normalizeDiscipline)
             feeMap[id] = normalizeFee(c.fee)
@@ -460,8 +452,8 @@ export default function ParentDashboard() {
     setMessageSending(true)
     try {
       const regarding = selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : undefined
-      const url = conversation ? `/api/conversations/${conversation._id}/messages` : "/api/conversations"
-      const res = await fetch(url, {
+      const url = conversation ? `/conversations/${conversation.id}/messages` : "/conversations"
+      const res = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, regarding }),
@@ -492,11 +484,12 @@ export default function ParentDashboard() {
 
   // Discipline & financial
   const disciplineRecords = childId ? (disciplineByChild[childId] ?? []) : []
+  const discPage = usePaged(disciplineRecords)
   const merits = disciplineRecords.filter((d) => d.type === "Merit").reduce((a, d) => a + d.points, 0)
   const demerits = disciplineRecords.filter((d) => d.type === "Demerit").reduce((a, d) => a + Math.abs(d.points), 0)
   const conductScore = merits - demerits
   const conductLabel = conductScore >= 5 ? "Excellent" : conductScore >= 0 ? "Good" : "Needs Attention"
-  const conductColor = conductScore >= 5 ? "text-green-700 bg-green-100" : conductScore >= 0 ? "text-blue-700 bg-blue-100" : "text-red-700 bg-red-100"
+  const conductColor = conductScore >= 5 ? "text-green-700 bg-green-100" : conductScore >= 0 ? "text-indigo-700 bg-indigo-100" : "text-red-700 bg-red-100"
 
   const feeAccount = childId ? feeByChild[childId] : undefined
   const feeTotal = feeAccount ? feeAccount.items.reduce((a, f) => a + f.amount, 0) : 0
@@ -505,7 +498,7 @@ export default function ParentDashboard() {
   const fmtMoney = (n: number) => `${feeAccount?.currency ?? ""} ${n.toLocaleString()}`
 
   const menuItems = [
-    { id: "overview", label: "Overview", icon: ChartBarIcon },
+    { id: "overview", label: "Overview", icon: Squares2X2Icon },
     { id: "report", label: "Report Card", icon: BookOpenIcon },
     { id: "discipline_financial", label: "Discipline & Financial", icon: ShieldExclamationIcon },
     { id: "messages", label: "Messages", icon: ChatBubbleLeftRightIcon, badge: messagesUnread ? 1 : 0 },
@@ -513,53 +506,114 @@ export default function ParentDashboard() {
     { id: "notifications", label: "Notifications", icon: BellIcon, badge: unreadNotifCount },
   ] as const
 
-  if (status !== "authenticated" || dataLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-rose-600"></div>
-      </div>
-    )
-  }
+  if (status !== "authenticated" || dataLoading) return <FullPageSpinner />
 
   if (loadError) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="bg-red-50 border border-red-200 rounded-lg p-8 text-center max-w-md">
-          <ExclamationTriangleIcon className="h-10 w-10 text-red-500 mx-auto mb-3" />
-          <p className="text-sm font-medium text-red-800 mb-4">{loadError}</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="px-4 py-2 bg-rose-600 text-white text-sm rounded-lg hover:bg-rose-700 transition-colors"
-          >
-            Retry
-          </button>
-        </div>
+      <div className="flex min-h-screen items-center justify-center p-6" style={{ background: DASH_BG }}>
+        <LoadError message={loadError} onRetry={() => window.location.reload()} />
       </div>
     )
   }
 
   if (!selectedChild) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-10 text-center max-w-md">
-          <UserCircleIcon className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">No children linked yet</h2>
-          <p className="text-sm text-gray-500 mb-6">
+      <div className="flex min-h-screen items-center justify-center p-6" style={{ background: DASH_BG }}>
+        <div className={`${panelClass} max-w-md p-10 text-center`}>
+          <UserCircleIcon className="mx-auto mb-4 h-12 w-12 text-indigo-200" />
+          <h2 className="mb-2 text-lg font-extrabold text-slate-900">No children linked yet</h2>
+          <p className="mb-6 text-sm text-slate-500">
             Your account isn&apos;t linked to any students. Please ask your school administrator to link your child to your account.
           </p>
-          <button
-            onClick={() => signOutToHome()}
-            className="px-4 py-2 bg-gray-100 text-gray-700 text-sm rounded-lg hover:bg-gray-200 transition-colors"
-          >
-            Sign Out
+          <button onClick={() => signOutToHome()} className="rounded-full bg-slate-100 px-5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-200">
+            Log out
           </button>
         </div>
       </div>
     )
   }
 
+  const childIndex = children.findIndex((c) => c.id === selectedChild.id)
+  const childLabel = children.length > 1 ? `Child ${childIndex + 1}` : "My child"
+  // Header search: quick actions, children and terms.
+  const quickActions: QuickAction[] = [
+    { id: "report", label: "Open the report card", group: "Quick actions", icon: BookOpenIcon, suggested: true, keywords: "marks results grades", run: () => setActiveSection("report") },
+    { id: "print", label: "Print or download the report card", group: "Quick actions", icon: PrinterIcon, keywords: "pdf print save",
+      run: () => { setActiveSection("report"); setTimeout(() => window.print(), 300) } },
+    { id: "message", label: "Message the school", group: "Quick actions", icon: ChatBubbleLeftRightIcon, suggested: true, keywords: "contact teacher admin chat", run: () => setActiveSection("messages") },
+    { id: "fees", label: "School fees and balance", group: "Quick actions", icon: BanknotesIcon, keywords: "payment money discipline", run: () => setActiveSection("discipline_financial") },
+    { id: "careers", label: "Career insights", group: "Quick actions", icon: LightBulbIcon, keywords: "future jobs subjects", run: () => setActiveSection("careers") },
+    ...children.filter((c) => c.id !== selectedChild.id).map((c) => ({
+      id: `child-${c.id}`, label: `Switch to Child ${children.indexOf(c) + 1}`, group: "Children", icon: UserCircleIcon, hint: c.class,
+      run: () => { setSelectedChild(c); setSelectedTerm("Term 1") },
+    })),
+    ...openTerms.filter((t) => t !== selectedTerm).map((t) => ({
+      id: `term-${t}`, label: `Show ${t}`, group: "Terms", icon: ClockIcon, keywords: "term semester", run: () => setSelectedTerm(t),
+    })),
+  ]
+  const sectionTitle = activeSection === "overview" ? "Dashboard" : menuItems.find((m) => m.id === activeSection)?.label ?? ""
+
   return (
-    <div className="min-h-screen bg-gray-50">
+    <DashboardShell
+      role="Parent"
+      nav={menuItems}
+      active={activeSection}
+      onNavigate={setActiveSection}
+      title={sectionTitle}
+      subtitle={activeSection === "report" ? `${selectedChild.firstName} ${selectedChild.lastName} · ${selectedChild.class}` : `${childLabel} · ${selectedChild.class}`}
+      user={{ name: session?.user?.name ?? "Parent", picture: myProfilePicture }}
+      onProfileClick={() => setShowProfileModal(true)}
+      messages={{ unread: messagesUnread, onClick: () => setActiveSection("messages") }}
+      notifications={{ count: unreadNotifCount, onClick: () => setActiveSection("notifications") }}
+      actions={quickActions}
+      topbarExtra={
+        <div className="inline-flex rounded-full bg-white p-1 shadow-sm ring-1 ring-slate-900/5" role="group" aria-label="Term">
+          {openTerms.map((t) => (
+            <button key={t} type="button" onClick={() => setSelectedTerm(t)} aria-pressed={selectedTerm === t}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${selectedTerm === t ? "bg-indigo-600 text-white shadow" : "text-slate-600 hover:text-indigo-600"}`}>
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+      sidebarExtra={
+        /* Children are identified by number + class only; names are kept for the Report Card. */
+        <div className="relative">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-100/80">Viewing</p>
+          <button
+            type="button"
+            onClick={() => children.length > 1 && setShowChildDropdown(!showChildDropdown)}
+            aria-expanded={children.length > 1 ? showChildDropdown : undefined}
+            className="flex w-full items-center gap-3 rounded-2xl bg-white/10 px-3 py-2.5 text-left text-white ring-1 ring-white/15 transition hover:bg-white/15"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-sm font-extrabold text-indigo-600">{childIndex + 1}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold">{childLabel}</span>
+              <span className="block truncate text-xs text-indigo-100/80">{selectedChild.class}</span>
+            </span>
+            {children.length > 1 && <ChevronDownIcon className={`h-4 w-4 transition-transform ${showChildDropdown ? "rotate-180" : ""}`} />}
+          </button>
+          {showChildDropdown && children.length > 1 && (
+            <div className="absolute inset-x-0 top-full z-10 mt-2 overflow-hidden rounded-2xl bg-white p-1.5 shadow-xl">
+              {children.map((child, i) => (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => { setSelectedChild(child); setShowChildDropdown(false); setSelectedTerm("Term 1") }}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-indigo-50 ${selectedChild.id === child.id ? "bg-indigo-50" : ""}`}
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-xs font-extrabold text-indigo-600">{i + 1}</span>
+                  <span>
+                    <span className="block text-sm font-bold text-slate-900">Child {i + 1}</span>
+                    <span className="block text-xs text-slate-500">{child.class}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      }
+    >
       {/* When printing, show only the report card */}
       <style>{`
         @media print {
@@ -569,236 +623,83 @@ export default function ParentDashboard() {
           .no-print { display: none !important; }
         }
       `}</style>
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center">
-              <div className="h-8 w-8 rounded-lg bg-rose-600 flex items-center justify-center">
-                <UserCircleIcon className="h-5 w-5 text-white" />
-              </div>
-              <div className="ml-4">
-                <h1 className="text-xl font-semibold text-gray-900">Parent Portal</h1>
-                <p className="text-sm text-gray-500">Welcome, {session?.user?.name ?? "Parent"}</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-3">
-              <LanguageToggle />
-              <button
-                onClick={() => setShowProfileModal(true)}
-                title="My Profile"
-                className="h-10 w-10 rounded-full bg-rose-600 bg-cover bg-center flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-rose-300 transition-shadow"
-                style={myProfilePicture ? { backgroundImage: `url(${myProfilePicture})` } : undefined}
-              >
-                {!myProfilePicture && (
-                  <span className="text-white text-sm font-medium">
-                    {session?.user?.name?.charAt(0) || "P"}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex">
-        {/* Sidebar */}
-        <div className="fixed top-16 left-0 z-50 w-64 bg-rose-600 shadow-lg h-[calc(100vh-4rem)]">
-          <div className="flex h-full flex-col">
-
-            {/* Child selector — identifies children by number + class only;
-                the student's name is reserved for the Report Card section. */}
-            <div className="px-4 py-4 border-b border-rose-700">
-              <p className="text-xs text-rose-300 mb-2">Viewing</p>
-              <div className="relative">
-                <button
-                  onClick={() => children.length > 1 && setShowChildDropdown(!showChildDropdown)}
-                  className="w-full flex items-center justify-between bg-rose-700 rounded-lg px-3 py-2 text-white hover:bg-rose-800 transition-colors"
-                >
-                  <div className="flex items-center">
-                    <div className="h-7 w-7 rounded-full bg-white flex items-center justify-center mr-2">
-                      <span className="text-xs font-bold text-rose-600">{children.findIndex((c) => c.id === selectedChild.id) + 1}</span>
-                    </div>
-                    <div className="text-left">
-                      <p className="text-sm font-semibold">
-                        {children.length > 1 ? `Child ${children.findIndex((c) => c.id === selectedChild.id) + 1}` : "My Child"}
-                      </p>
-                      <p className="text-xs text-rose-300">{selectedChild.class}</p>
-                    </div>
-                  </div>
-                  {children.length > 1 && (
-                    <ChevronDownIcon className={`h-4 w-4 transition-transform ${showChildDropdown ? "rotate-180" : ""}`} />
-                  )}
-                </button>
-
-                {showChildDropdown && children.length > 1 && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-lg shadow-lg z-10 overflow-hidden">
-                    {children.map((child, i) => (
-                      <button
-                        key={child.id}
-                        onClick={() => { setSelectedChild(child); setShowChildDropdown(false); setSelectedTerm("Term 1") }}
-                        className={`w-full flex items-center px-3 py-2 text-sm hover:bg-gray-50 transition-colors ${selectedChild.id === child.id ? "bg-rose-50" : ""}`}
-                      >
-                        <div className="h-7 w-7 rounded-full bg-rose-100 flex items-center justify-center mr-2">
-                          <span className="text-xs font-bold text-rose-600">{i + 1}</span>
-                        </div>
-                        <div className="text-left">
-                          <p className="text-sm font-medium text-gray-900">Child {i + 1}</p>
-                          <p className="text-xs text-gray-500">{child.class}</p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <nav className="flex-1 px-4 py-4 space-y-2">
-              {menuItems.map((item) => {
-                const Icon = item.icon
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setActiveSection(item.id)}
-                    className={`group flex w-full items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors ${activeSection === item.id
-                      ? "bg-white text-rose-600"
-                      : "text-white hover:bg-rose-700"
-                      }`}
-                  >
-                    <Icon className="mr-3 h-5 w-5" />
-                    {item.label}
-                    {"badge" in item && item.badge > 0 && (
-                      <span className="ml-auto bg-white text-rose-700 text-xs font-bold px-1.5 py-0.5 rounded-full">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </nav>
-
-            <div className="p-4 border-t border-rose-700">
-              <button
-                onClick={() => signOutToHome()}
-                className="flex w-full items-center px-3 py-2 text-sm font-medium text-white rounded-lg hover:bg-red-500 transition-colors"
-              >
-                <ArrowRightOnRectangleIcon className="mr-3 h-5 w-5" />
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Content */}
-        <div className="pl-64 flex-1">
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-
-            {/* Term selector — shown on all sections */}
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h3 className="text-2xl font-bold text-gray-900">
-                  {activeSection === "overview" && "Overview"}
-                  {activeSection === "report" && "Report Card"}
-                  {activeSection === "discipline_financial" && "Discipline & Financial"}
-                  {activeSection === "messages" && "Messages to School"}
-                  {activeSection === "careers" && "Career Insights"}
-                  {activeSection === "notifications" && "Notifications"}
-                </h3>
-                <p className="text-sm text-gray-500 mt-0.5">
-                  {activeSection === "report"
-                    ? `${selectedChild.firstName} ${selectedChild.lastName} · ${selectedChild.class}`
-                    : selectedChild.class}
-                </p>
-              </div>
-              <div className="flex items-center space-x-2">
-                {openTerms.map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setSelectedTerm(t)}
-                    className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${selectedTerm === t
-                      ? "bg-rose-600 text-white"
-                      : "bg-white text-gray-700 shadow-sm hover:bg-gray-50"
-                      }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-            </div>
 
             {/* ── Overview ── */}
             {activeSection === "overview" && (
-              <div className="space-y-6">
-                {/* Summary cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <ChartBarIcon className="h-8 w-8 text-rose-600" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Average Score</p>
-                        <p className="text-2xl font-semibold text-gray-900">{termMarks.length ? `${childAvg}%` : "—"}</p>
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <div className="min-w-0 space-y-6">
+                  <WelcomeCard
+                    name={session?.user?.name ?? "Parent"}
+                    action={<WelcomeAction onClick={() => setActiveSection("report")}>Open report card</WelcomeAction>}
+                  >
+                    {termMarks.length > 0
+                      ? <>In {selectedTerm}, {children.length > 1 ? childLabel : "your child"} averaged <strong className="text-indigo-700">{childAvg}% ({childGrade.label})</strong> across {termMarks.length} {termMarks.length === 1 ? "subject" : "subjects"}.</>
+                      : <>No approved marks for {selectedTerm} yet. You will get a notification as soon as the school publishes them.</>}
+                  </WelcomeCard>
+
+                  <StatGrid>
+                    <StatCard label="Average score" value={termMarks.length ? `${childAvg}%` : "—"} icon={ChartBarIcon} tone="indigo" />
+                    <StatCard label="Overall grade" value={termMarks.length ? childGrade.label : "—"} icon={CheckBadgeIcon} tone="sky" />
+                    <StatCard label="Conduct" value={conductLabel} icon={ShieldExclamationIcon} tone={conductScore >= 0 ? "emerald" : "rose"} hint={`${conductScore >= 0 ? "+" : ""}${conductScore} points`} />
+                    <StatCard label="Fee balance" value={feeAccount ? fmtMoney(feeBalance) : "—"} icon={BanknotesIcon} tone="amber" hint={feeAccount ? `${feePaidPct}% paid` : undefined} />
+                  </StatGrid>
+
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                    <Panel title={`Performance · ${selectedTerm}`}>
+                      {termMarks.length > 0 && (
+                        <div className="mb-5 flex items-end gap-3">
+                          <p className="text-4xl font-extrabold tracking-tight text-slate-900">{childAvg}</p>
+                          <p className="pb-1 text-xs leading-tight text-slate-500">average<br /><span className="font-bold text-slate-700">score</span></p>
+                        </div>
+                      )}
+                      <BarChart data={termMarks.map((m) => ({ label: m.subject, value: Math.round((m.score / m.maxScore) * 100) }))} max={100} format={(v) => `${v}%`} empty={`No marks available for ${selectedTerm}.`} />
+                    </Panel>
+                    <Panel title="Highlights">
+                      <div className="space-y-2.5">
+                        <ListRow leading={<IconDot icon={TrophyIcon} tone="amber" />} title={best?.subject ?? "—"} sub="Best subject"
+                          trailing={best && <span className="text-sm font-extrabold text-slate-900">{best.score}</span>} />
+                        <ListRow leading={<IconDot icon={ClockIcon} tone="rose" />} title={weakest && weakest !== best ? weakest.subject : "—"} sub="Needs attention"
+                          trailing={weakest && weakest !== best && <span className="text-sm font-extrabold text-slate-900">{weakest.score}</span>} />
+                        <ListRow leading={<IconDot icon={ShieldExclamationIcon} tone="emerald" />} title={`+${merits} / −${demerits}`} sub="Discipline points"
+                          trailing={<span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${conductColor}`}>{conductLabel}</span>} />
                       </div>
-                    </div>
-                  </div>
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <CheckBadgeIcon className="h-8 w-8 text-indigo-600" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Overall Grade</p>
-                        <p className="text-2xl font-semibold text-gray-900">{termMarks.length ? childGrade.label : "—"}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <TrophyIcon className="h-8 w-8 text-yellow-500" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Best Subject</p>
-                        <p className="text-lg font-semibold text-gray-900 truncate">{best?.subject ?? "—"}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <div className="flex items-center">
-                      <ClockIcon className="h-8 w-8 text-orange-500" />
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-gray-600">Needs Attention</p>
-                        <p className="text-lg font-semibold text-gray-900 truncate">{weakest?.subject ?? "—"}</p>
-                      </div>
-                    </div>
+                      <button type="button" onClick={() => setActiveSection("careers")} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-50 py-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100">
+                        <LightBulbIcon className="h-4 w-4" /> See career insights
+                      </button>
+                    </Panel>
                   </div>
                 </div>
 
-                {/* Subject score bars */}
-                <div className="bg-white rounded-lg shadow p-6">
-                  <h4 className="text-lg font-medium text-gray-900 mb-6">{selectedTerm} — Subject Scores</h4>
-                  {termMarks.length === 0 ? (
-                    <p className="text-sm text-gray-400 text-center py-8">No marks available for {selectedTerm}.</p>
-                  ) : (
-                    <div className="space-y-4">
-                      {termMarks.map((m, i) => {
-                        const pct = Math.round((m.score / m.maxScore) * 100)
-                        const g = gradeInfo(m.score, m.maxScore)
-                        return (
-                          <div key={i}>
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="text-sm font-medium text-gray-700">{m.subject}</span>
-                              <div className="flex items-center space-x-2">
-                                <span className="text-sm text-gray-600">{m.score}/{m.maxScore}</span>
-                                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${g.color}`}>{g.label}</span>
-                              </div>
-                            </div>
-                            <div className="w-full bg-gray-100 rounded-full h-2.5">
-                              <div
-                                className={`h-2.5 rounded-full transition-all ${g.bar}`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                <div className="space-y-6">
+                  <Panel title="School fees" action={<PanelLink onClick={() => setActiveSection("discipline_financial")}>Details</PanelLink>}>
+                    {feeAccount ? (
+                      <div className="flex items-center gap-5">
+                        <Ring value={feePaidPct} label="Paid" size={96} />
+                        <div className="min-w-0 space-y-1 text-sm">
+                          <p className="text-slate-500">Total <span className="font-bold text-slate-900">{fmtMoney(feeTotal)}</span></p>
+                          <p className="text-slate-500">Paid <span className="font-bold text-emerald-600">{fmtMoney(feeAccount.paid)}</span></p>
+                          <p className="text-slate-500">Balance <span className="font-bold text-rose-600">{fmtMoney(feeBalance)}</span></p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="py-6 text-center text-sm text-slate-400">No fee account yet.</p>
+                    )}
+                  </Panel>
+
+                  <Panel title="Notifications" action={<PanelLink onClick={() => setActiveSection("notifications")}>See all</PanelLink>}>
+                    {notifications.length === 0 ? (
+                      <p className="py-6 text-center text-sm text-slate-400">Nothing new.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {notifications.slice(0, 3).map((n) => (
+                          <ListRow key={n.id}
+                            leading={<IconDot icon={BellIcon} tone={n.read ? "sky" : "rose"} />}
+                            title={n.title}
+                            sub={n.body} />
+                        ))}
+                      </div>
+                    )}
+                  </Panel>
                 </div>
               </div>
             )}
@@ -810,7 +711,7 @@ export default function ParentDashboard() {
                 <div className="no-print flex justify-end">
                   <button
                     onClick={() => window.print()}
-                    className="inline-flex items-center px-4 py-2 bg-rose-600 text-white text-sm font-medium rounded-lg hover:bg-rose-700 transition-colors shadow-sm"
+                    className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
                   >
                     <PrinterIcon className="h-5 w-5 mr-2" />
                     Print / Download PDF
@@ -820,12 +721,12 @@ export default function ParentDashboard() {
                 {/* Printable report card */}
                 <div id="report-print" className="space-y-6">
                   {/* Report card header */}
-                  <div className="bg-white rounded-xl shadow p-6 border-t-4 border-rose-600">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6 border-t-4 border-indigo-600">
                     <div className="flex items-start justify-between">
                       <div className="flex items-center space-x-4">
-                        <div className="h-16 w-16 rounded-full bg-rose-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
+                        <div className="h-16 w-16 rounded-full bg-indigo-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
                           style={selectedChild.profilePicture ? { backgroundImage: `url(${selectedChild.profilePicture})` } : undefined}>
-                          {!selectedChild.profilePicture && <span className="text-2xl font-bold text-rose-600">{selectedChild.firstName.charAt(0)}</span>}
+                          {!selectedChild.profilePicture && <span className="text-2xl font-bold text-indigo-600">{selectedChild.firstName.charAt(0)}</span>}
                         </div>
                         <div>
                           <h4 className="text-xl font-bold text-gray-900">{selectedChild.firstName} {selectedChild.lastName}</h4>
@@ -845,7 +746,7 @@ export default function ParentDashboard() {
                   </div>
 
                   {/* Marks table */}
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
                     <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
                       <p className="text-sm font-semibold text-gray-700">Subject Results — {selectedTerm}</p>
                     </div>
@@ -856,7 +757,7 @@ export default function ParentDashboard() {
                         <p className="text-sm text-gray-400 mt-1">Check back after your child&apos;s teacher uploads results.</p>
                       </div>
                     ) : (
-                      <table className="min-w-full">
+                      <table className="dash-table min-w-full">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
                             <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Subject</th>
@@ -915,7 +816,7 @@ export default function ParentDashboard() {
                   </div>
 
                   {/* Discipline summary on the report card */}
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6">
                     <h4 className="text-sm font-semibold text-gray-700 mb-4">Discipline & Conduct</h4>
                     <div className="grid grid-cols-3 gap-4">
                       <div className="text-center rounded-lg bg-green-50 border border-green-100 p-4">
@@ -927,7 +828,7 @@ export default function ParentDashboard() {
                         <p className="text-xs text-red-800 mt-1">Demerit points</p>
                       </div>
                       <div className="text-center rounded-lg bg-gray-50 border border-gray-100 p-4">
-                        <p className="text-2xl font-bold text-gray-900">{conductScore}</p>
+                        <p className="text-xl font-extrabold tracking-tight text-slate-900">{conductScore}</p>
                         <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full mt-1 ${conductColor}`}>{conductLabel}</span>
                       </div>
                     </div>
@@ -956,7 +857,7 @@ export default function ParentDashboard() {
               <div className="space-y-6">
                 {/* Conduct summary cards */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="bg-white rounded-lg shadow p-6">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6">
                     <div className="flex items-center">
                       <CheckCircleIcon className="h-8 w-8 text-green-600" />
                       <div className="ml-4">
@@ -965,7 +866,7 @@ export default function ParentDashboard() {
                       </div>
                     </div>
                   </div>
-                  <div className="bg-white rounded-lg shadow p-6">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6">
                     <div className="flex items-center">
                       <ExclamationTriangleIcon className="h-8 w-8 text-red-500" />
                       <div className="ml-4">
@@ -974,9 +875,9 @@ export default function ParentDashboard() {
                       </div>
                     </div>
                   </div>
-                  <div className="bg-white rounded-lg shadow p-6">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6">
                     <div className="flex items-center">
-                      <ShieldExclamationIcon className="h-8 w-8 text-rose-600" />
+                      <ShieldExclamationIcon className="h-8 w-8 text-indigo-600" />
                       <div className="ml-4">
                         <p className="text-sm font-medium text-gray-600">Conduct</p>
                         <div className="flex items-center space-x-2">
@@ -989,7 +890,7 @@ export default function ParentDashboard() {
                 </div>
 
                 {/* Discipline records */}
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
                   <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
                     <p className="text-sm font-semibold text-gray-700">Disciplinary Record</p>
                   </div>
@@ -999,7 +900,7 @@ export default function ParentDashboard() {
                       <p className="text-gray-500">No disciplinary records found.</p>
                     </div>
                   ) : (
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Date</th>
@@ -1009,7 +910,7 @@ export default function ParentDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {disciplineRecords.map((d, i) => (
+                        {discPage.items.map((d, i) => (
                           <tr key={i} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4 text-sm text-gray-700 whitespace-nowrap">{d.date}</td>
                             <td className={`px-6 py-4 text-sm font-semibold ${d.points >= 0 ? "text-green-700" : "text-red-700"}`}>{d.points > 0 ? `+${d.points}` : d.points}</td>
@@ -1020,10 +921,11 @@ export default function ParentDashboard() {
                       </tbody>
                     </table>
                   )}
+                  {disciplineRecords.length > discPage.pageSize && <TablePagination paged={discPage} noun="records" />}
                 </div>
 
                 {/* School fees structure */}
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
                   <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
                     <p className="text-sm font-semibold text-gray-700">School Fees Structure</p>
                     <BanknotesIcon className="h-5 w-5 text-gray-400" />
@@ -1035,7 +937,7 @@ export default function ParentDashboard() {
                     </div>
                   ) : (
                     <>
-                      <table className="min-w-full">
+                      <table className="dash-table min-w-full">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
                             <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Term</th>
@@ -1083,7 +985,7 @@ export default function ParentDashboard() {
                       {/* Payment status progress bar */}
                       <div className="px-6 py-5 border-t border-gray-200">
                         <div className="w-full bg-gray-100 rounded-full h-3">
-                          <div className={`h-3 rounded-full ${feeBalance <= 0 ? "bg-green-500" : "bg-rose-500"}`} style={{ width: `${feePaidPct}%` }} />
+                          <div className={`h-3 rounded-full ${feeBalance <= 0 ? "bg-green-500" : "bg-indigo-500"}`} style={{ width: `${feePaidPct}%` }} />
                         </div>
                         <p className="text-xs text-gray-400 mt-2">Overall balance is {fmtMoney(feeBalance)}. Due by {feeAccount.dueDate || "the end of term"}.</p>
                       </div>
@@ -1100,7 +1002,7 @@ export default function ParentDashboard() {
                   Talk with your child&apos;s school — share feedback, raise a concern, or ask a question.
                 </p>
                 {messagesLoading && !conversation ? (
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center text-sm text-gray-400">Loading…</div>
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-12 text-center text-sm text-gray-400">Loading…</div>
                 ) : (
                   <MessageThread
                     messages={conversation?.messages ?? []}
@@ -1121,18 +1023,18 @@ export default function ParentDashboard() {
                 <div className="flex justify-between items-center">
                   <p className="text-sm text-gray-500">Updates about marks, replies and your account.</p>
                   {unreadNotifCount > 0 && (
-                    <button onClick={markAllNotificationsRead} className="px-3 py-1.5 text-xs font-medium text-rose-600 bg-rose-50 rounded-md hover:bg-rose-100 transition-colors">
+                    <button onClick={markAllNotificationsRead} className="px-3 py-1.5 text-xs font-medium text-indigo-600 bg-indigo-50 rounded-md hover:bg-indigo-100 transition-colors">
                       Mark all read
                     </button>
                   )}
                 </div>
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 divide-y divide-gray-100">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] divide-y divide-gray-100">
                   {notifications.length === 0 ? (
                     <p className="text-center text-sm text-gray-400 py-12">No notifications yet.</p>
                   ) : (
                     notifications.map((n) => (
-                      <div key={n._id} className={`px-6 py-4 flex gap-3 ${!n.read ? "bg-rose-50/50" : ""}`}>
-                        {!n.read && <span className="mt-1.5 h-2 w-2 rounded-full bg-rose-500 flex-shrink-0" />}
+                      <div key={n.id} className={`px-6 py-4 flex gap-3 ${!n.read ? "bg-indigo-50/50" : ""}`}>
+                        {!n.read && <span className="mt-1.5 h-2 w-2 rounded-full bg-indigo-500 flex-shrink-0" />}
                         <div className={!n.read ? "" : "pl-5"}>
                           <p className="text-sm font-medium text-gray-900">{n.title}</p>
                           <p className="text-sm text-gray-600 mt-0.5">{n.body}</p>
@@ -1151,7 +1053,7 @@ export default function ParentDashboard() {
 
                 {/* Not enough data guard */}
                 {!hasEnoughData ? (
-                  <div className="bg-white rounded-xl shadow p-12 text-center">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-12 text-center">
                     <LightBulbIcon className="h-14 w-14 text-gray-300 mx-auto mb-4" />
                     <h4 className="text-lg font-semibold text-gray-700 mb-2">Not enough data yet</h4>
                     <p className="text-sm text-gray-500 max-w-md mx-auto">
@@ -1163,12 +1065,12 @@ export default function ParentDashboard() {
                 ) : (
                   <>
                     {/* Intro banner */}
-                    <div className="bg-gradient-to-r from-rose-600 to-rose-500 rounded-xl p-6 text-white">
+                    <div className="bg-gradient-to-r from-indigo-600 to-indigo-500 rounded-xl p-6 text-white">
                       <div className="flex items-start space-x-4">
                         <LightBulbIcon className="h-10 w-10 flex-shrink-0 opacity-90" />
                         <div>
                           <h4 className="text-lg font-bold mb-1">Career Insights for Your Child</h4>
-                          <p className="text-rose-100 text-sm leading-relaxed">
+                          <p className="text-indigo-100 text-sm leading-relaxed">
                             Based on your child&apos;s academic performance across all subjects and terms,
                             here are career paths worth exploring together. These are suggestions to spark conversation —
                             not a prescription.
@@ -1178,7 +1080,7 @@ export default function ParentDashboard() {
                     </div>
 
                     {/* Subject strength summary */}
-                    <div className="bg-white rounded-lg shadow p-6">
+                    <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6">
                       <h4 className="text-base font-semibold text-gray-900 mb-4">Subject Strengths (All Terms)</h4>
                       <div className="space-y-3">
                         {[...new Set(allMarks.map((m) => m.subject))]
@@ -1209,7 +1111,7 @@ export default function ParentDashboard() {
 
                     {/* Career recommendation cards */}
                     {careerRecs.length === 0 ? (
-                      <div className="bg-white rounded-xl shadow p-8 text-center">
+                      <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-8 text-center">
                         <p className="text-gray-500 text-sm">No strong career matches yet — {selectedChild?.firstName ?? "your child"}&apos;s current subject scores haven&apos;t crossed the threshold for any career path. Keep an eye on this as more terms and subjects are recorded.</p>
                       </div>
                     ) : (
@@ -1219,7 +1121,7 @@ export default function ParentDashboard() {
                           {careerRecs.map((rec, i) => (
                             <div
                               key={rec.cluster.id}
-                              className={`bg-white rounded-xl shadow border-l-4 p-6 ${rec.cluster.color}`}
+                              className={`rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] border-l-4 p-6 ${rec.cluster.color}`}
                             >
                               {/* Card header */}
                               <div className="flex items-start justify-between mb-3">
@@ -1238,7 +1140,7 @@ export default function ParentDashboard() {
                                 </div>
                                 {/* Match score ring */}
                                 <div className="text-right flex-shrink-0">
-                                  <p className="text-2xl font-bold text-gray-900">{rec.matchScore}%</p>
+                                  <p className="text-xl font-extrabold tracking-tight text-slate-900">{rec.matchScore}%</p>
                                   <p className="text-xs text-gray-500">match</p>
                                 </div>
                               </div>
@@ -1306,47 +1208,18 @@ export default function ParentDashboard() {
               </div>
             )}
 
-          </main>
-        </div>
-      </div>
 
       {/* ── My Profile Modal ── */}
       {showProfileModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-96 shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">My Profile</h3>
-              <button onClick={() => setShowProfileModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
-            </div>
-            <div className="flex flex-col items-center space-y-4">
-              <div className="h-24 w-24 rounded-full bg-rose-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
-                style={myProfilePicture ? { backgroundImage: `url(${myProfilePicture})` } : undefined}>
-                {!myProfilePicture && <span className="text-3xl font-bold text-rose-600">{session?.user?.name?.charAt(0) || "P"}</span>}
-              </div>
-              <p className="text-sm font-medium text-gray-900">{session?.user?.name}</p>
-              <div className="flex items-center space-x-3">
-                <label className="px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 cursor-pointer transition-colors">
-                  {profileSaving ? "Saving…" : "Change Photo"}
-                  <input type="file" accept="image/*" className="hidden" disabled={profileSaving}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0]
-                      if (!file) return
-                      const reader = new FileReader()
-                      reader.onload = () => saveMyProfilePicture(typeof reader.result === "string" ? reader.result : "")
-                      reader.readAsDataURL(file)
-                    }} />
-                </label>
-                {myProfilePicture && (
-                  <button type="button" onClick={() => saveMyProfilePicture("")} disabled={profileSaving} className="text-sm text-red-600 hover:underline">Remove</button>
-                )}
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end">
-              <button onClick={() => setShowProfileModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
-            </div>
-          </div>
-        </div>
+        <ProfileDrawer
+          name={session?.user?.name ?? "Parent"}
+          role="Parent"
+          picture={myProfilePicture}
+          onPictureChange={setMyProfilePicture}
+          details={[{ label: "Children", value: children.length }, { label: "Viewing", value: selectedChild.class }]}
+          onClose={() => setShowProfileModal(false)}
+        />
       )}
-    </div>
+    </DashboardShell>
   )
 }

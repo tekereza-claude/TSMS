@@ -1,483 +1,558 @@
 "use client"
 
 import Link from "next/link"
-import { useState, useEffect } from "react"
-import { 
-  BuildingOfficeIcon, 
-  UserGroupIcon, 
-  EyeIcon,
+import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react"
+import {
   AcademicCapIcon,
+  ArrowRightIcon,
+  BanknotesIcon,
+  BellIcon,
+  BriefcaseIcon,
+  BuildingOffice2Icon,
   ChartBarIcon,
+  ChatBubbleLeftRightIcon,
+  CheckIcon,
+  ClipboardDocumentCheckIcon,
+  CloudArrowUpIcon,
+  EnvelopeIcon,
+  LanguageIcon,
+  ScaleIcon,
   ShieldCheckIcon,
   SparklesIcon,
-  ArrowRightIcon,
-  StarIcon,
-  CheckCircleIcon,
-  EnvelopeIcon
+  UserGroupIcon,
 } from "@heroicons/react/24/outline"
 import { useLanguage } from "@/lib/i18n/LanguageContext"
-import LanguageToggle from "@/components/LanguageToggle"
+import { GlossyBubble as Bubble, StudentIllustration } from "@/components/illustrations/Student"
+import SiteNav from "@/components/site/SiteNav"
+import SiteFooter from "@/components/site/SiteFooter"
+import { PAGE_BG } from "@/components/site/theme"
+import { localeNames, type Locale } from "@/lib/i18n/translations"
+
+type Icon = ComponentType<SVGProps<SVGSVGElement>>
+
 
 export default function Home() {
-  const { t } = useLanguage()
-  const [isLoaded, setIsLoaded] = useState(false)
-  const [currentPhrase, setCurrentPhrase] = useState(0)
-
-  useEffect(() => {
-    setIsLoaded(true)
-    
-    // Rotate phrases every 3 seconds
-    const interval = setInterval(() => {
-      setCurrentPhrase((prev) => (prev + 1) % 2)
-    }, 3000)
-
-    return () => clearInterval(interval)
-  }, [])
+  const { t, locale, setLocale } = useLanguage()
+  const [phraseIndex, setPhraseIndex] = useState(0)
+  const [step, setStep] = useState(0)
 
   const phrases = [
-    { text: t.heroPhrase1, target: t.heroTagForSchools },
-    { text: t.heroPhrase2, target: t.heroTagForParents },
+    { text: t.heroPhrase1, tag: t.heroTagForSchools },
+    { text: t.heroPhrase2, tag: t.heroTagForParents },
   ]
 
-  const features = [
-    {
-      icon: BuildingOfficeIcon,
-      title: "School Onboarding",
-      description: t.featuresDesc,
-      gradient: "from-blue-500 to-cyan-500"
-    },
+  // Rotate the hero phrase.
+  useEffect(() => {
+    const id = setInterval(() => setPhraseIndex((i) => (i + 1) % 2), 3500)
+    return () => clearInterval(id)
+  }, [])
+
+  // Advance the "how it works" card. Restarting on every change means a
+  // click gives the visitor a full interval before it moves on again.
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const id = setTimeout(() => setStep((s) => (s + 1) % 4), 4500)
+    return () => clearTimeout(id)
+  }, [step])
+
+  const highlights: { icon: Icon; label: string }[] = [
+    { icon: ChartBarIcon, label: t.heroHighlightMarks },
+    { icon: ChatBubbleLeftRightIcon, label: t.heroHighlightMessaging },
+    { icon: BanknotesIcon, label: t.heroHighlightFees },
+    { icon: BriefcaseIcon, label: t.heroHighlightCareers },
+  ]
+
+  const portals: { icon: Icon; title: string; desc: string; href: string; cta: string; tint: string }[] = [
     {
       icon: UserGroupIcon,
-      title: "Smart Chatboard",
-      description: t.featuresDesc,
-      gradient: "from-blue-600 to-indigo-600"
+      title: t.portalParentTitle,
+      desc: t.portalParentDesc,
+      href: "/auth/apply/parent",
+      cta: t.applyAsParent,
+      tint: "from-sky-400 to-blue-600",
     },
-    {
-      icon: EyeIcon,
-      title: "Real-Time Tracking",
-      description: t.featuresDesc,
-      gradient: "from-emerald-500 to-teal-500"
-    }
-  ]
-
-  const capabilities = [
     {
       icon: AcademicCapIcon,
-      title: "School Management",
-      description: "Create, read, update, and delete school records with ease"
+      title: t.portalTeacherTitle,
+      desc: t.portalTeacherDesc,
+      href: "/auth/signin",
+      cta: t.signIn,
+      tint: "from-cyan-400 to-teal-600",
     },
     {
-      icon: ChartBarIcon,
-      title: "User Administration",
-      description: "Manage teachers, students, and parent accounts"
+      icon: BuildingOffice2Icon,
+      title: t.portalSchoolTitle,
+      desc: t.portalSchoolDesc,
+      href: "/auth/apply/school",
+      cta: t.applyAsSchool,
+      tint: "from-indigo-400 to-blue-700",
     },
     {
       icon: ShieldCheckIcon,
-      title: "Classroom Control",
-      description: "Organize classes, subjects, and schedules"
+      title: t.portalPlatformTitle,
+      desc: t.portalPlatformDesc,
+      href: "/auth/signin",
+      cta: t.signIn,
+      tint: "from-blue-500 to-violet-700",
     },
-    {
-      icon: SparklesIcon,
-      title: "Grade Operations",
-      description: "Full CRUD for student grades and assessments"
-    },
-    {
-      icon: StarIcon,
-      title: "Data Management",
-      description: "Complete control over all school data and records"
-    },
-    {
-      icon: CheckCircleIcon,
-      title: "System Settings",
-      description: "Configure platform settings and permissions"
-    }
   ]
 
+  const steps: { icon: Icon; title: string; desc: string }[] = [
+    { icon: CloudArrowUpIcon, title: t.howStep1Title, desc: t.howStep1Desc },
+    { icon: ClipboardDocumentCheckIcon, title: t.howStep2Title, desc: t.howStep2Desc },
+    { icon: BellIcon, title: t.howStep3Title, desc: t.howStep3Desc },
+    { icon: ChatBubbleLeftRightIcon, title: t.howStep4Title, desc: t.howStep4Desc },
+  ]
+
+  // Sample figures for the illustration only.
+  const mockSubjects = [
+    { name: t.mockMath, score: 86 },
+    { name: t.mockEnglish, score: 74 },
+    { name: t.mockScience, score: 91 },
+  ]
+  const mockAverage = Math.round(mockSubjects.reduce((sum, s) => sum + s.score, 0) / mockSubjects.length)
+
+  const active = steps[step]
+  const ActiveIcon = active.icon
+
   return (
-    <div className="min-h-screen bg-white">
-      <div className="relative z-10">
-        {/* Navigation */}
-        <nav className="border-b border-gray-200 bg-white">
-          <div className="max-w-7xl mx-auto px-6 lg:px-8">
-            <div className="flex items-center justify-between h-16">
-              <div className="flex items-center space-x-3">
-                <div className="h-10 w-10 rounded-lg bg-blue-600 flex items-center justify-center">
-                  <SparklesIcon className="h-6 w-6 text-white" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-gray-900">TSMS</h1>
-                  <p className="text-xs text-gray-500">Teleparenting School Management</p>
-                </div>
-              </div>
-              
-              <div className="hidden md:flex items-center space-x-4">
-                <Link href="/" className="text-gray-600 hover:text-blue-600 transition-colors text-sm font-medium">{t.home}</Link>
-                <Link href="/about" className="text-gray-600 hover:text-blue-600 transition-colors text-sm font-medium">{t.about}</Link>
-                <Link href="/contact" className="text-gray-600 hover:text-blue-600 transition-colors text-sm font-medium">{t.contact}</Link>
-              </div>
+    <div className="landing min-h-screen overflow-x-clip" style={{ backgroundColor: PAGE_BG }}>
+      <SiteNav />
 
-              <div className="flex items-center space-x-4">
-                <LanguageToggle />
-                <Link
-                  href="/auth/signin"
-                  className="text-gray-600 hover:text-blue-600 transition-colors text-sm font-medium"
-                >
-                  {t.signIn}
-                </Link>
-                <Link
-                  href="/auth/signin"
-                  className="group relative inline-flex items-center justify-center rounded-lg bg-blue-600 px-6 py-2 text-sm font-semibold text-white transition-all hover:bg-blue-700"
-                >
-                  {t.getStarted}
-                  <ArrowRightIcon className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-1" />
-                </Link>
-              </div>
+      {/* ───────────────────────── Hero ───────────────────────── */}
+      <header className="relative isolate overflow-hidden bg-gradient-to-br from-[#0a1f5c] via-[#1446c0] to-[#1fb3e6] pb-32 text-white">
+        {/* Soft light blobs */}
+        <div aria-hidden className="pointer-events-none absolute -left-32 -top-32 -z-10 h-96 w-96 rounded-full bg-cyan-300/20 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute right-0 top-1/3 -z-10 h-[28rem] w-[28rem] rounded-full bg-sky-300/25 blur-3xl" />
+        {/* Light curved area behind the illustration, as in the design */}
+        <div aria-hidden className="pointer-events-none absolute -right-[16%] -top-[30%] -z-10 hidden h-[150%] w-[66%] rounded-[50%] bg-gradient-to-br from-white via-[#eef4ff] to-[#cfe0ff] shadow-[-30px_0_80px_rgba(56,189,248,0.25)] lg:block" />
+
+        {/* Hero content */}
+        <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 pt-28 lg:grid-cols-[1.15fr_1fr] lg:px-8 lg:pt-32">
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-medium text-cyan-100 ring-1 ring-white/20 backdrop-blur">
+              <SparklesIcon className="h-4 w-4" />
+              <span key={phraseIndex} className="motion-safe:animate-[fadeIn_0.6s_ease]">
+                {phrases[phraseIndex].tag}
+              </span>
+            </span>
+
+            <h1 className="mt-5 text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl xl:text-[3.5rem]">
+              {t.heroTransform}{" "}
+              <span
+                key={phraseIndex}
+                className="block bg-gradient-to-r from-cyan-200 to-white bg-clip-text text-transparent motion-safe:animate-[fadeIn_0.6s_ease]"
+              >
+                {phrases[phraseIndex].text}
+              </span>
+            </h1>
+
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-blue-50/85">{t.heroSubtitle}</p>
+
+            <ul className="mt-6 flex max-w-2xl flex-wrap gap-x-6 gap-y-3">
+              {highlights.map(({ icon: HIcon, label }) => (
+                <li key={label} className="flex items-center gap-2 text-sm font-medium text-white/90">
+                  <HIcon className="h-5 w-5 flex-none text-cyan-200" />
+                  {label}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Link
+                href="/auth/signin"
+                className="group inline-flex items-center justify-center rounded-full bg-white px-7 py-3.5 text-base font-semibold text-[#1446c0] shadow-lg shadow-blue-900/30 transition hover:bg-cyan-50"
+              >
+                {t.getStarted}
+                <ArrowRightIcon className="ml-2 h-5 w-5 transition-transform group-hover:translate-x-1" />
+              </Link>
+              <Link
+                href="/auth/apply/school"
+                className="inline-flex items-center justify-center rounded-full bg-white/10 px-7 py-3.5 text-base font-semibold text-white ring-1 ring-white/40 backdrop-blur transition hover:bg-white/20"
+              >
+                {t.applyAsSchool}
+              </Link>
             </div>
           </div>
-        </nav>
 
-        {/* Hero Section */}
-        <section className="relative overflow-hidden">
-          <div className="max-w-7xl mx-auto px-6 lg:px-8 py-24 lg:py-32">
-            <div className="text-center">
-              <div className={`inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-800 transition-all duration-1000 ${isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-                <SparklesIcon className="mr-2 h-4 w-4 text-blue-600" />
-                {phrases[currentPhrase].target}
+          {/* Illustration: glowing ring around a student, with a sample report card */}
+          <div aria-hidden className="relative mx-auto hidden aspect-square w-full max-w-[25rem] sm:block">
+            <div className="absolute inset-2 rounded-full bg-cyan-300/50 blur-3xl motion-safe:animate-glow" />
+            <div className="absolute inset-[-26px] rounded-full border-2 border-dashed border-sky-300/60 motion-safe:animate-spin-slow" />
+
+            {/* Student inside the ring */}
+            <div className="absolute inset-[16px] overflow-hidden rounded-full bg-gradient-to-b from-[#e0edff] via-[#c4dbff] to-[#8fbaff]">
+              <div className="absolute left-1/2 top-[12%] h-1/2 w-1/2 -translate-x-1/2 rounded-full bg-white/50 blur-2xl" />
+              <StudentIllustration className="absolute inset-0 h-full w-full" />
+            </div>
+            <div className="absolute inset-0 rounded-full border-[16px] border-cyan-300 shadow-[0_0_50px_8px_rgba(56,189,248,0.6),inset_0_0_30px_rgba(56,189,248,0.55)]" />
+            <div className="absolute inset-[14px] rounded-full ring-2 ring-white/70" />
+
+            {/* Sample report card */}
+            <div className="absolute -left-[10%] bottom-[4%] w-56 rounded-2xl bg-white/95 p-4 text-slate-800 shadow-2xl shadow-blue-950/30 ring-1 ring-white backdrop-blur motion-safe:animate-float" style={{ animationDelay: "0.4s" }}>
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-white">
+                  <AcademicCapIcon className="h-4 w-4" />
+                </span>
+                <div className="leading-tight">
+                  <p className="text-[11px] text-slate-500">{t.mockYourChild}</p>
+                  <p className="text-xs font-bold">{t.mockReportTitle}</p>
+                </div>
+                <span className="ml-auto text-base font-extrabold text-blue-700">{mockAverage}%</span>
               </div>
-              
-              <h1 className={`mt-8 text-5xl lg:text-7xl font-bold text-gray-900 transition-all duration-1000 delay-200 ${isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-                {t.heroTransform}
-                <span className="block text-blue-600 relative h-1em overflow-hidden inline-block w-full text-center">
-                  <div 
-                    className="flex transition-transform duration-700 ease-in-out" 
-                    style={{ 
-                      transform: `translateX(-${currentPhrase * 100}%)`
-                    }}
-                  >
-                    {phrases.map((phrase, index) => (
-                      <div key={index} className="h-1em flex items-center justify-center flex-shrink-0 w-full">
-                        {phrase.text}
-                      </div>
-                    ))}
+              <div className="mt-3 space-y-1.5">
+                {mockSubjects.map((s) => (
+                  <div key={s.name} className="h-1.5 rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-600" style={{ width: `${s.score}%` }} />
                   </div>
-                </span>
-              </h1>
-              
-              <p className={`mx-auto mt-6 max-w-2xl text-lg lg:text-xl text-gray-600 transition-all duration-1000 delay-400 ${isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-                {t.heroSubtitle}
-              </p>
-
-              <div className={`mt-10 flex flex-col sm:flex-row gap-4 justify-center transition-all duration-1000 delay-600 ${isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-                <Link
-                  href="/auth/signin"
-                  className="group relative inline-flex items-center justify-center rounded-lg bg-blue-600 px-8 py-4 text-lg font-semibold text-white transition-all hover:bg-blue-700 hover:shadow-lg"
-                >
-                  {t.login}
-                  <ArrowRightIcon className="ml-2 h-5 w-5 transition-transform group-hover:translate-x-1" />
-                </Link>
-                <Link
-                  href="/contact"
-                  className="group relative inline-flex items-center justify-center rounded-lg border-2 border-blue-600 bg-white px-8 py-4 text-lg font-semibold text-blue-600 transition-all hover:bg-blue-600 hover:text-white hover:shadow-lg"
-                >
-                  {t.initiatePartnership}
-                  <ArrowRightIcon className="ml-2 h-5 w-5 transition-transform group-hover:translate-x-1" />
-                </Link>
+                ))}
+              </div>
+              <div className="mt-3 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                <CheckIcon className="h-3 w-3" />
+                {t.mockApproved}
               </div>
             </div>
+
+            {/* Glossy floating bubbles */}
+            <Bubble icon={EnvelopeIcon} size="lg" className="-left-[6%] top-[12%]" delay="0s" />
+            <Bubble icon={BellIcon} size="sm" className="left-[22%] -top-[7%]" delay="1.8s" />
+            <Bubble icon={ChartBarIcon} size="md" className="right-[4%] -top-[4%]" delay="1.1s" />
+            <Bubble icon={ChatBubbleLeftRightIcon} size="lg" className="-right-[10%] top-[34%]" delay="0.6s" />
+            <Bubble icon={AcademicCapIcon} size="sm" className="-right-[3%] bottom-[16%]" delay="2.3s" />
+            <Bubble icon={UserGroupIcon} size="md" className="bottom-[-6%] right-[26%]" delay="1.5s" />
+            <Bubble icon={BanknotesIcon} size="sm" className="-left-[9%] top-[46%]" delay="2.8s" />
+            <Bubble icon={ShieldCheckIcon} size="sm" className="right-[18%] top-[14%]" delay="3.2s" tone="white" />
           </div>
-        </section>
+        </div>
 
-        {/* Features Grid */}
-        <section className="relative py-24 bg-gray-50">
-          <div className="max-w-7xl mx-auto px-6 lg:px-8">
-            <div className="text-center mb-16">
-              <h2 className="text-4xl lg:text-5xl font-bold text-gray-900">
-                {t.featuresTitle}
-                <span className="block text-blue-600">
-                  {t.featuresSubtitle}
-                </span>
-              </h2>
-              <p className="mt-4 text-lg text-gray-600">
-                {t.featuresDesc}
-              </p>
-            </div>
+        {/* Wave */}
+        <svg
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-28 w-full sm:h-36"
+          viewBox="0 0 1440 160"
+          preserveAspectRatio="none"
+        >
+          <path
+            fill={PAGE_BG}
+            d="M0,96 C240,160 480,160 720,112 C960,64 1200,32 1440,80 L1440,160 L0,160 Z"
+          />
+        </svg>
+      </header>
 
-            <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-3">
-              {features.map((feature, index) => {
-                const Icon = feature.icon
-                const getAdminRoute = (title: string) => {
-                  switch (title) {
-                    case "School Onboarding":
-                      return "/super-admin#schools"
-                    case "Smart Chatboard":
-                      return "/super-admin#schools"
-                    case "Real-Time Tracking":
-                      return "/super-admin#overview"
-                    default:
-                      return "/super-admin"
-                  }
-                }
-                return (
-                  <Link
-                    key={index}
-                    href={getAdminRoute(feature.title)}
-                    className={`group relative overflow-hidden rounded-xl border border-gray-200 bg-white p-8 transition-all duration-700 hover:shadow-xl hover:border-blue-400 hover:scale-105 cursor-pointer ${isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}
-                    style={{ transitionDelay: `${800 + index * 200}ms` }}
+      <main>
+        {/* ─────────────── Portals + how it works (overlapping panel) ─────────────── */}
+        <section className="relative z-10 mx-auto -mt-20 max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-8 rounded-3xl bg-white p-6 shadow-xl shadow-blue-900/10 ring-1 ring-slate-100 sm:p-8 lg:grid-cols-[1.6fr_1fr] lg:p-10">
+            {/* Portals */}
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-wider text-blue-600">{t.portalsEyebrow}</p>
+              <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{t.portalsTitle}</h2>
+
+              <div className="mt-8 grid gap-5 sm:grid-cols-2">
+                {portals.map(({ icon: PIcon, title, desc, href, cta, tint }) => (
+                  <article
+                    key={title}
+                    className="group flex flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200 transition hover:-translate-y-1 hover:shadow-lg hover:shadow-blue-900/10"
                   >
-                    <div className={`inline-flex h-16 w-16 items-center justify-center rounded-xl bg-blue-600 mb-6 group-hover:bg-blue-700 transition-colors`}>
-                      <Icon className="h-8 w-8 text-white" />
+                    <div className={`relative flex h-28 items-center justify-center overflow-hidden bg-gradient-to-br ${tint}`}>
+                      <div aria-hidden className="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/15" />
+                      <div aria-hidden className="absolute -bottom-8 -left-4 h-20 w-20 rounded-full bg-white/10" />
+                      <PIcon aria-hidden className="relative h-12 w-12 text-white drop-shadow" />
                     </div>
-                    
-                    <h3 className="text-2xl font-bold text-gray-900 mb-4 group-hover:text-blue-600 transition-colors">{feature.title}</h3>
-                    <p className="text-gray-600 leading-relaxed group-hover:text-gray-700 transition-colors">{feature.description}</p>
-                    
-                    <div className="mt-6 flex items-center text-blue-600 font-medium opacity-0 group-hover:opacity-100 transition-opacity">
-                      {t.goToAdmin}
-                      <ArrowRightIcon className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-1" />
-                    </div>
-                  </Link>
-                )
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Capabilities Section */}
-        <section className="relative py-24">
-          <div className="max-w-7xl mx-auto px-6 lg:px-8">
-            <div className="grid gap-16 lg:grid-cols-2">
-              <div>
-                <h2 className="text-4xl lg:text-5xl font-bold text-gray-900 mb-8">
-                  {t.whyChoose}
-                  <span className="block text-blue-600">
-                    {t.whyChooseSub}
-                  </span>
-                </h2>
-                <p className="text-lg text-gray-600 mb-12">
-                  {t.whyChooseDesc}
-                </p>
-                
-                <div className="space-y-6">
-                  {capabilities.slice(0, 3).map((capability, index) => {
-                    const Icon = capability.icon
-                    const getCapabilityRoute = (title: string) => {
-                      switch (title) {
-                        case "School Management":
-                          return "/super-admin#schools"
-                        case "User Administration":
-                          return "/super-admin#schools"
-                        case "Classroom Control":
-                          return "/super-admin#schools"
-                        case "Grade Operations":
-                          return "/super-admin#overview"
-                        case "Data Management":
-                          return "/super-admin#overview"
-                        case "System Settings":
-                          return "/super-admin#settings"
-                        default:
-                          return "/super-admin"
-                      }
-                    }
-                    return (
+                    <div className="flex flex-1 flex-col p-5">
+                      <h3 className="text-base font-bold text-slate-900">{title}</h3>
+                      <p className="mt-1.5 flex-1 text-sm leading-relaxed text-slate-600">{desc}</p>
                       <Link
-                        key={index}
-                        href={getCapabilityRoute(capability.title)}
-                        className="group flex items-start space-x-4 p-4 rounded-xl transition-all duration-300 hover:bg-blue-50 hover:shadow-md cursor-pointer"
+                        href={href}
+                        className="mt-4 inline-flex w-fit items-center gap-1 rounded-full bg-blue-50 px-4 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-600 hover:text-white"
                       >
-                        <div className="flex-shrink-0">
-                          <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 group-hover:bg-blue-700 transition-colors">
-                            <Icon className="h-6 w-6 text-white" />
-                          </div>
-                        </div>
-                        <div className="flex-1">
-                          <h3 className="text-xl font-semibold text-gray-900 mb-2 group-hover:text-blue-600 transition-colors">{capability.title}</h3>
-                          <p className="text-gray-600 group-hover:text-gray-700 transition-colors">{capability.description}</p>
-                          
-                          <div className="mt-2 flex items-center text-blue-600 text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity">
-                            {t.manageInAdmin}
-                            <ArrowRightIcon className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-1" />
-                          </div>
-                        </div>
+                        {cta}
+                        <ArrowRightIcon className="h-3.5 w-3.5" />
                       </Link>
-                    )
-                  })}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+
+            {/* How it works */}
+            <aside className="flex flex-col">
+              <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl lg:mt-7">{t.howTitle}</h2>
+
+              <div className="relative mt-8 flex-1 overflow-hidden rounded-2xl bg-gradient-to-br from-[#0d2a78] to-[#1446c0] p-6 text-white">
+                <div aria-hidden className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-cyan-400/40 blur-2xl" />
+                <div aria-hidden className="absolute -bottom-10 -left-10 h-32 w-32 rounded-full bg-cyan-300/20 blur-xl" />
+
+                <div className="relative flex gap-3" role="tablist" aria-label={t.howTitle}>
+                  {steps.map(({ icon: SIcon, title }, i) => (
+                    <button
+                      key={title}
+                      type="button"
+                      role="tab"
+                      aria-selected={i === step}
+                      aria-label={`${t.howStepLabel} ${i + 1}: ${title}`}
+                      onClick={() => setStep(i)}
+                      className={`flex h-11 w-11 items-center justify-center rounded-full transition ${
+                        i === step ? "bg-cyan-300 text-[#0d2a78] shadow-lg shadow-cyan-400/40" : "bg-white/10 text-white hover:bg-white/20"
+                      }`}
+                    >
+                      <SIcon className="h-5 w-5" />
+                    </button>
+                  ))}
                 </div>
+
+                {/* Progress */}
+                <div className="relative mt-6 flex items-center" aria-hidden>
+                  <div className="h-1 w-full rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-cyan-300 transition-all duration-500"
+                      style={{ width: `${(step / (steps.length - 1)) * 100}%` }}
+                    />
+                  </div>
+                  {steps.map((_, i) => (
+                    <span
+                      key={i}
+                      className={`absolute h-3 w-3 -translate-x-1/2 rounded-full ring-2 ring-[#123a9f] transition-colors ${
+                        i <= step ? "bg-cyan-300" : "bg-white/40"
+                      }`}
+                      style={{ left: `${(i / (steps.length - 1)) * 100}%` }}
+                    />
+                  ))}
+                </div>
+
+                <div key={step} className="relative mt-8 motion-safe:animate-[fadeIn_0.5s_ease]" role="tabpanel">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-200">
+                    <ActiveIcon className="h-4 w-4" />
+                    {t.howStepLabel} {step + 1} / {steps.length}
+                  </div>
+                  <h3 className="mt-2 text-xl font-bold">{active.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-blue-100/85">{active.desc}</p>
+                </div>
+
+                <ol className="relative mt-8 space-y-2 border-t border-white/10 pt-6">
+                  {steps.map(({ title }, i) => (
+                    <li
+                      key={title}
+                      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+                        i === step ? "bg-white/10 font-semibold text-white" : "text-blue-100/70"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-bold ${
+                          i < step ? "bg-cyan-300 text-[#0d2a78]" : i === step ? "bg-white text-[#0d2a78]" : "bg-white/10"
+                        }`}
+                      >
+                        {i < step ? <CheckIcon className="h-3.5 w-3.5" /> : i + 1}
+                      </span>
+                      {title}
+                    </li>
+                  ))}
+                </ol>
               </div>
 
-              <div className="relative">
-                <div className="relative border border-gray-200 bg-gray-50 rounded-2xl p-8">
-                  <h3 className="text-2xl font-bold text-gray-900 mb-6">{t.platformCapabilities}</h3>
-                  <div className="space-y-4">
-                    {capabilities.slice(3).map((capability, index) => {
-                      const Icon = capability.icon
-                      const getCapabilityRoute = (title: string) => {
-                        switch (title) {
-                          case "School Management":
-                            return "/super-admin#schools"
-                          case "User Administration":
-                            return "/super-admin#schools"
-                          case "Classroom Control":
-                            return "/super-admin#schools"
-                          case "Grade Operations":
-                            return "/super-admin#overview"
-                          case "Data Management":
-                            return "/super-admin#overview"
-                          case "System Settings":
-                            return "/super-admin#settings"
-                          default:
-                            return "/super-admin"
-                        }
-                      }
-                      return (
-                        <Link
-                          key={index}
-                          href={getCapabilityRoute(capability.title)}
-                          className="group flex items-center space-x-3 p-4 rounded-xl bg-white border border-gray-200 transition-all duration-300 hover:border-blue-400 hover:shadow-md hover:bg-blue-50 cursor-pointer"
-                        >
-                          <Icon className="h-6 w-6 text-blue-600 group-hover:text-blue-700 transition-colors" />
-                          <div className="flex-1">
-                            <h4 className="font-semibold text-gray-900 group-hover:text-blue-600 transition-colors">{capability.title}</h4>
-                            <p className="text-sm text-gray-600 group-hover:text-gray-700 transition-colors">{capability.description}</p>
-                            
-                            <div className="mt-1 flex items-center text-blue-600 text-xs font-medium opacity-0 group-hover:opacity-100 transition-opacity">
-                              {t.configure}
-                              <ArrowRightIcon className="ml-1 h-3 w-3 transition-transform group-hover:translate-x-1" />
-                            </div>
-                          </div>
-                        </Link>
-                      )
-                    })}
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-semibold text-slate-700">{t.howCtaPrompt}</p>
+                <Link
+                  href="/auth/apply/school"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#1446c0] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0d2a78]"
+                >
+                  {t.applyAsSchool}
+                  <ArrowRightIcon className="h-4 w-4" />
+                </Link>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        {/* ───────────────────────── Features ───────────────────────── */}
+        <section id="features" className="relative mx-auto max-w-7xl scroll-mt-8 px-6 py-24 lg:px-8">
+          <div aria-hidden className="pointer-events-none absolute left-1/2 top-24 -z-10 h-72 w-full max-w-[40rem] -translate-x-1/2 rounded-full bg-cyan-200/30 blur-3xl" />
+
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <span className="inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-blue-700 ring-1 ring-blue-100">
+                <SparklesIcon className="h-3.5 w-3.5" />
+                {t.footerFeatures}
+              </span>
+              <h2 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
+                {t.featuresTitle}{" "}
+                <span className="bg-gradient-to-r from-blue-700 to-cyan-500 bg-clip-text text-transparent">{t.featuresSubtitle}</span>
+              </h2>
+            </div>
+            <p className="max-w-md text-lg leading-relaxed text-slate-600">{t.featuresDesc}</p>
+          </div>
+
+          <div className="mt-14 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {/* Marks: the headline feature, styled like the hero */}
+            <div className="group relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-[#0a1f5c] via-[#1238a8] to-[#1d6fe0] p-8 text-white shadow-xl shadow-blue-900/20 md:col-span-2">
+              <div aria-hidden className="absolute -right-20 -top-20 -z-10 h-64 w-64 rounded-full bg-cyan-400/40 blur-3xl transition-transform duration-700 group-hover:scale-110" />
+              <div className="grid items-center gap-8 sm:grid-cols-2">
+                <div>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
+                    <ClipboardDocumentCheckIcon className="h-6 w-6" />
+                  </span>
+                  <h3 className="mt-6 text-2xl font-bold">{t.featureMarksTitle}</h3>
+                  <p className="mt-3 leading-relaxed text-blue-100/85">{t.featureMarksDesc}</p>
+                </div>
+                <div aria-hidden className="space-y-3 rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 backdrop-blur">
+                  {mockSubjects.map((s) => (
+                    <div key={s.name} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5">
+                      <span className="flex-1 text-sm font-medium">{s.name}</span>
+                      <span className="text-sm font-bold text-cyan-200">{s.score}%</span>
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-400 text-emerald-950">
+                        <CheckIcon className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  ))}
+                  <p className="flex items-center justify-center gap-1.5 pt-1 text-xs font-semibold text-emerald-300">
+                    <ShieldCheckIcon className="h-4 w-4" />
+                    {t.mockApproved}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Messaging */}
+            <FeatureCard icon={ChatBubbleLeftRightIcon} tint="bg-violet-50 text-violet-600 ring-violet-100" title={t.featureMessagingTitle} desc={t.featureMessagingDesc}>
+              <div aria-hidden className="space-y-2">
+                <div className="w-4/5 rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2.5">
+                  <div className="h-1.5 w-11/12 rounded-full bg-slate-300" />
+                  <div className="mt-1.5 h-1.5 w-2/3 rounded-full bg-slate-300" />
+                </div>
+                <div className="ml-auto w-3/5 rounded-2xl rounded-br-sm bg-gradient-to-r from-violet-500 to-blue-600 px-3 py-2.5">
+                  <div className="h-1.5 w-full rounded-full bg-white/60" />
+                  <div className="mt-1.5 h-1.5 w-1/2 rounded-full bg-white/60" />
+                </div>
+              </div>
+            </FeatureCard>
+
+            {/* Fees */}
+            <FeatureCard icon={BanknotesIcon} tint="bg-emerald-50 text-emerald-600 ring-emerald-100" title={t.featureFeesTitle} desc={t.featureFeesDesc}>
+              <div aria-hidden className="flex items-center gap-4">
+                <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90">
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="#d1fae5" strokeWidth="5" />
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="#10b981" strokeWidth="5" strokeLinecap="round" strokeDasharray="66 100" pathLength="100" />
+                </svg>
+                <div className="flex-1 space-y-2">
+                  <div className="h-2 w-full rounded-full bg-emerald-100"><div className="h-full w-2/3 rounded-full bg-emerald-500" /></div>
+                  <div className="h-2 w-full rounded-full bg-slate-100"><div className="h-full w-1/3 rounded-full bg-slate-300" /></div>
+                </div>
+              </div>
+            </FeatureCard>
+
+            {/* Discipline */}
+            <FeatureCard icon={ScaleIcon} tint="bg-amber-50 text-amber-600 ring-amber-100" title={t.featureDisciplineTitle} desc={t.featureDisciplineDesc}>
+              <div aria-hidden className="flex gap-2">
+                {["bg-emerald-500", "bg-emerald-500", "bg-rose-400", "bg-emerald-500"].map((c, i) => (
+                  <span key={i} className="flex h-9 flex-1 items-center justify-center rounded-xl bg-slate-50 ring-1 ring-slate-100">
+                    <span className={`h-2.5 w-2.5 rounded-full ${c}`} />
+                  </span>
+                ))}
+              </div>
+            </FeatureCard>
+
+            {/* Careers */}
+            <FeatureCard icon={BriefcaseIcon} tint="bg-sky-50 text-sky-600 ring-sky-100" title={t.featureCareersTitle} desc={t.featureCareersDesc}>
+              <div aria-hidden className="flex h-14 items-end gap-2">
+                {[35, 55, 45, 75, 95].map((h, i) => (
+                  <span
+                    key={i}
+                    className="flex-1 rounded-t-md bg-gradient-to-t from-sky-400 to-blue-600 opacity-80 transition-opacity group-hover:opacity-100"
+                    style={{ height: `${h}%` }}
+                  />
+                ))}
+              </div>
+            </FeatureCard>
+
+            {/* Languages: the chips really switch the page language */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-50 via-white to-blue-50 p-8 ring-1 ring-blue-100 md:col-span-2 lg:col-span-3">
+              <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-5">
+                  <span className="flex h-12 w-12 flex-none items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-md shadow-blue-600/30">
+                    <LanguageIcon className="h-6 w-6" />
+                  </span>
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-900">{t.featureLanguagesTitle}</h3>
+                    <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">{t.featureLanguagesDesc}</p>
                   </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(localeNames) as Locale[]).map((l) => (
+                    <button
+                      key={l}
+                      type="button"
+                      onClick={() => setLocale(l)}
+                      aria-pressed={locale === l}
+                      className={`rounded-full px-5 py-2 text-sm font-semibold transition ${
+                        locale === l
+                          ? "bg-[#1446c0] text-white shadow-md shadow-blue-600/30"
+                          : "bg-white text-slate-700 ring-1 ring-slate-200 hover:ring-blue-300"
+                      }`}
+                    >
+                      {localeNames[l]}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* CTA Section */}
-        <section className="relative py-24 bg-gray-50">
-          <div className="max-w-4xl mx-auto px-6 lg:px-8 text-center">
-            <div className="relative overflow-hidden rounded-2xl bg-blue-600 p-12 lg:p-16">
-              <div className="relative">
-                <h2 className="text-4xl lg:text-5xl font-bold text-white mb-6">
-                  {t.ctaTitle}
-                  <span className="block">{t.ctaSubtitle}</span>
-                </h2>
-                <p className="text-xl text-blue-100 mb-8 max-w-2xl mx-auto">
-                  {t.ctaDesc}
-                </p>
-              </div>
+        {/* ───────────────────────── Call to action ───────────────────────── */}
+        <section className="mx-auto max-w-7xl px-4 pb-24 sm:px-6 lg:px-8">
+          <div className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-[#0a1f5c] via-[#1446c0] to-[#1fb3e6] px-6 py-16 text-center text-white sm:px-12">
+            <div aria-hidden className="absolute -right-20 -top-20 -z-10 h-72 w-72 rounded-full bg-cyan-300/30 blur-3xl" />
+            <div aria-hidden className="absolute -bottom-24 -left-16 -z-10 h-72 w-72 rounded-full bg-sky-300/20 blur-3xl" />
+            <h2 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
+              {t.ctaTitle} <span className="text-cyan-200">{t.ctaSubtitle}</span>
+            </h2>
+            <p className="mx-auto mt-4 max-w-2xl text-lg text-blue-50/85">{t.ctaDesc}</p>
+            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                href="/auth/signin"
+                className="inline-flex items-center justify-center rounded-full bg-white px-7 py-3.5 font-semibold text-[#1446c0] transition hover:bg-cyan-50"
+              >
+                {t.getStarted}
+                <ArrowRightIcon className="ml-2 h-5 w-5" />
+              </Link>
+              <Link
+                href="/auth/apply/school"
+                className="inline-flex items-center justify-center rounded-full px-7 py-3.5 font-semibold text-white ring-1 ring-white/50 transition hover:bg-white/10"
+              >
+                {t.applyAsSchool}
+              </Link>
             </div>
           </div>
         </section>
+      </main>
 
-        {/* Footer */}
-        <footer className="border-t border-gray-200 bg-gray-50">
-          <div className="max-w-7xl mx-auto px-6 lg:px-8 py-12">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-              {/* Brand */}
-              <div className="col-span-1 md:col-span-1">
-                <div className="flex items-center space-x-3 mb-4">
-                  <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center">
-                    <SparklesIcon className="h-5 w-5 text-white" />
-                  </div>
-                  <span className="text-xl font-bold text-gray-900">TSMS</span>
-                </div>
-                <p className="text-gray-600 mb-4">Empowering education through technology</p>
-                <div className="flex items-center space-x-2">
-                  <EnvelopeIcon className="h-5 w-5 text-gray-400" />
-                  <span className="text-sm text-gray-600">support@tsms.com</span>
-                </div>
-              </div>
-
-              {/* Product */}
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-4">Product</h3>
-                <ul className="space-y-2">
-                  <li>
-                    <Link href="/about" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      About
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/#features" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      Features
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/pricing" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      Pricing
-                    </Link>
-                  </li>
-                </ul>
-              </div>
-
-              {/* Company */}
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-4">Company</h3>
-                <ul className="space-y-2">
-                  <li>
-                    <Link href="/contact" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      Contact
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/privacy" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      Privacy Policy
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/terms" className="text-sm text-gray-600 hover:text-blue-600 transition-colors">
-                      Terms of Service
-                    </Link>
-                  </li>
-                </ul>
-              </div>
-
-              {/* Social Media */}
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 mb-4">Connect</h3>
-                <div className="flex space-x-4">
-                  <a href="#" className="text-gray-400 hover:text-blue-600 transition-colors">
-                    <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/>
-                    </svg>
-                  </a>
-                  <a href="#" className="text-gray-400 hover:text-blue-600 transition-colors">
-                    <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M23.953 4.57a10 10 0 01-2.825.775 4.958 4.958 0 002.163-2.723c-.951.555-2.005.959-3.127 1.184a4.92 4.92 0 00-8.384 4.482C7.69 8.095 4.067 6.13 1.64 3.162a4.822 4.822 0 00-.666 2.475c0 1.71.87 3.213 2.188 4.096a4.904 4.904 0 01-2.228-.616v.06a4.923 4.923 0 003.946 4.827 4.996 4.996 0 01-2.212.085 4.936 4.936 0 004.604 3.417 9.867 9.867 0 01-6.102 2.105c-.39 0-.779-.023-1.17-.067a13.995 13.995 0 007.557 2.209c9.053 0 13.998-7.496 13.998-13.985 0-.21 0-.42-.015-.63A9.935 9.935 0 0024 4.59z"/>
-                    </svg>
-                  </a>
-                  <a href="#" className="text-gray-400 hover:text-blue-600 transition-colors">
-                    <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/>
-                    </svg>
-                  </a>
-                  <a href="#" className="text-gray-400 hover:text-blue-600 transition-colors">
-                    <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M12.315 2c2.43 0 2.784.013 3.808.06 1.064.049 1.791.218 2.427.465a4.902 4.902 0 011.772 1.153 4.902 4.902 0 011.153 1.772c.247.636.416 1.363.465 2.427.048 1.067.06 1.407.06 4.123v.08c0 2.643-.012 2.987-.06 4.043-.049 1.064-.218 1.791-.465 2.427a4.902 4.902 0 01-1.153 1.772 4.902 4.902 0 01-1.772 1.153c-.636.247-1.363.416-2.427.465-1.067.048-1.407.06-4.123.06h-.08c-2.643 0-2.987-.012-4.043-.06-1.064-.049-1.791-.218-2.427-.465a4.902 4.902 0 01-1.772-1.153 4.902 4.902 0 01-1.153-1.772c-.247-.636-.416-1.363-.465-2.427-.047-1.067-.06-1.407-.06-4.123v-.08c0-2.643.013-2.987.06-4.043.049-1.064.218-1.791.465-2.427a4.902 4.902 0 011.153-1.772A4.902 4.902 0 017.978 3.78c.636-.247 1.363-.416 2.427-.465 1.067-.048 1.407-.06 4.123-.06h.08zM8.548 4.848c-.636 0-1.152.516-1.152 1.152s.516 1.152 1.152 1.152 1.152-.516 1.152-1.152S9.184 4.848 8.548 4.848zm8.208 0c-.636 0-1.152.516-1.152 1.152s.516 1.152 1.152 1.152 1.152-.516 1.152-1.152S17.392 4.848 16.756 4.848zM12 8.548c-1.976 0-3.576 1.6-3.576 3.576s1.6 3.576 3.576 3.576 3.576-1.6 3.576-3.576S13.976 8.548 12 8.548zm0 5.904c-1.296 0-2.328-1.032-2.328-2.328s1.032-2.328 2.328-2.328 2.328 1.032 2.328 2.328-1.032 2.328-2.328 2.328z"/>
-                    </svg>
-                  </a>
-                </div>
-              </div>
-            </div>
-            
-            <div className="mt-8 pt-8 border-t border-gray-200">
-              <div className="flex flex-col md:flex-row justify-between items-center">
-                <p className="text-sm text-gray-500">© 2024 Teleparenting School Management System. All rights reserved.</p>
-                <div className="mt-4 md:mt-0">
-                  <Link href="/privacy" className="text-sm text-gray-500 hover:text-blue-600 transition-colors mr-6">
-                    Privacy Policy
-                  </Link>
-                  <Link href="/terms" className="text-sm text-gray-500 hover:text-blue-600 transition-colors">
-                    Terms of Service
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </div>
-        </footer>
-      </div>
+      <SiteFooter />
     </div>
   )
 }
+
+function FeatureCard({
+  icon: FIcon,
+  tint,
+  title,
+  desc,
+  children,
+}: {
+  icon: Icon
+  tint: string
+  title: string
+  desc: string
+  children: ReactNode
+}) {
+  return (
+    <div className="group flex flex-col rounded-3xl bg-white p-7 ring-1 ring-slate-200 transition duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-900/10 hover:ring-blue-200">
+      <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${tint}`}>
+        <FIcon className="h-6 w-6" />
+      </span>
+      <h3 className="mt-5 text-lg font-bold text-slate-900">{title}</h3>
+      <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600">{desc}</p>
+      <div className="mt-6">{children}</div>
+    </div>
+  )
+}
+

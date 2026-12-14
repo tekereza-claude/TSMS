@@ -6,38 +6,25 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
-    "lint": "eslint",
-    "db:seed": "ts-node --project src/scripts/tsconfig.json src/scripts/seed.ts",
-    "db:migrate-comments": "ts-node --project src/scripts/tsconfig.json src/scripts/migrate-comments-to-messages.ts",
-    "db:seed-careers": "ts-node --project src/scripts/tsconfig.json src/scripts/seed-career-clusters.ts"
+    "lint": "eslint"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@heroicons/react": "^2.2.0",
-    "argon2": "^0.44.0",
     "clsx": "^2.1.1",
-    "dotenv": "^16.4.7",
-    "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.577.0",
-    "mongoose": "^9.3.1",
     "next": "16.1.6",
-    "next-auth": "^4.24.13",
-    "nodemailer": "^7.0.13",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/jsonwebtoken": "^9.0.9",
     "@types/node": "^20",
-    "@types/nodemailer": "^8.0.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",
-    "ts-node": "^10.9.2",
     "typescript": "^5"
   }
 }

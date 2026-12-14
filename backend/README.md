@@ -28,7 +28,21 @@ Check it's running: `curl http://localhost:4000/health` should return `{"status"
 | `npm run db:migrate` | Create a migration from `prisma/schema.prisma` changes and apply it (development) |
 | `npm run db:deploy` | Apply existing migrations (production) |
 | `npm run db:seed` | Load career clusters; create the first super admin if `SEED_SUPER_ADMIN_*` is set |
+| `npm run db:seed:demo` | Load demo accounts for every role and sample school data (development only; see below) |
 | `npm run db:studio` | Browse the database in the browser |
+
+## Demo accounts
+
+`npm run db:seed:demo` creates a sample school (Kigali Demo Academy) with classes, subjects, students, marks, fees, discipline records and messages, and one sign-in per role. All use the password `Demo@12345` (set `DEMO_PASSWORD` to change it).
+
+| Role | Email | Dashboard |
+|---|---|---|
+| Super admin | superadmin@tsms.demo | /super-admin |
+| School admin | schooladmin@tsms.demo | /school-admin |
+| Teacher | teacher@tsms.demo, teacher2@tsms.demo | /teacher |
+| Parent | parent@tsms.demo (two children) | /parent |
+
+It also adds a pending school (pending-admin@tsms.demo) and a pending parent (pending-parent@tsms.demo) so the approval queues have something in them; those two cannot sign in until approved. Running the script again resets the demo data. It refuses to run with `NODE_ENV=production`.
 
 ## Authentication
 
@@ -63,6 +77,8 @@ Roles: **SA** super admin, **AD** school admin, **T** teacher, **P** parent, **a
 | GET | `/health` | public | API and database status |
 | **Auth** | | | |
 | POST | `/auth/login` | public | Sign in, get tokens |
+| POST | `/auth/google` | public | Sign in with a Google ID token `{ "credential" }`. Only for existing accounts whose email matches the verified Google email; needs `GOOGLE_CLIENT_ID` (503 otherwise) |
+| POST | `/contact` | public | Website contact form `{ name, email, school?, role?, message }`; emailed to `CONTACT_INBOX` with the sender as reply-to (503 if unset). 5 per hour per IP |
 | POST | `/auth/refresh` | public | New token pair from a refresh token |
 | POST | `/auth/logout` | public | Revoke a refresh token |
 | POST | `/auth/apply/school` | public | A school applies (PENDING until a super admin approves) |
