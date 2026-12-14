@@ -1,6 +1,7 @@
 import { Router } from "express"
 import { classRouter, studentRouter, subjectRouter, teacherRouter } from "./academic.routes.js"
 import { authRouter } from "./auth.routes.js"
+import { contactRouter } from "./contact.routes.js"
 import { chatRouter, conversationRouter } from "./messaging.routes.js"
 import { careerRouter, notificationRouter } from "./notification.routes.js"
 import { disciplineRouter, feeRouter, markRouter, parentRouter } from "./record.routes.js"
@@ -28,3 +29,4 @@ apiRouter.use("/conversations", conversationRouter)
 apiRouter.use("/notifications", notificationRouter)
 apiRouter.use("/careers",       careerRouter)
 apiRouter.use("/chat",          chatRouter)
+apiRouter.use("/contact",       contactRouter)

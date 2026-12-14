@@ -1,28 +1,31 @@
 "use client"
 
-import { useSession } from "next-auth/react"
+import { apiFetch } from "@/lib/api"
+import { useSession } from "@/lib/auth-context"
 import { useRouter } from "next/navigation"
 import { useEffect, useState, useCallback, type ChangeEvent } from "react"
-import { signOutToHome } from "@/lib/auth-client"
 import {
   AcademicCapIcon,
   UserGroupIcon,
   BookOpenIcon,
   RectangleGroupIcon,
-  ChartBarIcon,
-  ArrowRightOnRectangleIcon,
   PlusIcon,
-  XMarkIcon,
-  MagnifyingGlassIcon,
   BanknotesIcon,
   TrashIcon,
-  ExclamationTriangleIcon,
   HomeModernIcon,
   ChatBubbleLeftRightIcon,
   CheckCircleIcon,
+  Squares2X2Icon,
   PlusCircleIcon,
 } from "@heroicons/react/24/outline"
-import LanguageToggle from "@/components/LanguageToggle"
+import DashboardShell, { Avatar, type QuickAction } from "@/components/dashboard/DashboardShell"
+import Drawer from "@/components/dashboard/Drawer"
+import ProfileDrawer from "@/components/dashboard/ProfileDrawer"
+import { EmptyRow, FilterSelect, RowAction, RowActions, TablePagination, TableToolbar, usePaged } from "@/components/dashboard/table"
+import {
+  BarChart, FullPageSpinner, IconDot, ListRow, LoadError, Panel, PanelLink, Ring, Spinner,
+  StatCard, StatGrid, WelcomeAction, WelcomeCard,
+} from "@/components/dashboard/ui"
 import MessageThread, { type ThreadMessage } from "@/components/messaging/MessageThread"
 import { TERM_ORDER } from "@/lib/terms"
 import ConversationList, { type ConversationSummary, isUnread } from "@/components/messaging/ConversationList"
@@ -66,44 +69,45 @@ interface Subject {
   teacher: string
 }
 
-// ─── Raw API shapes (Mongoose lean docs) ───────────────────────────────────────
+// ─── Raw API shapes (TSMS API: related records nested as objects) ──────────────
 
-interface RawUser { _id: string; name: string; email: string; createdAt?: string }
+interface RawUser { id: string; name: string; email: string; createdAt?: string }
 interface RawTeacher {
-  _id: string
-  userId: RawUser | null
-  classes?: { _id: string; name: string; grade: string }[]
-  createdAt?: string
+  id: string
+  user: RawUser | null
+  classes?: { id: string; name: string; grade: string }[]
 }
 interface RawStudent {
-  _id: string
+  id: string
   firstName: string
   lastName: string
-  email?: string
-  classId?: { _id: string; name?: string } | string | null
-  profilePicture?: string
+  email?: string | null
+  classId?: string | null
+  class?: { id: string; name?: string } | null
+  profilePicture?: string | null
   admissionCode: string
   createdAt?: string
 }
 interface RawClass {
-  _id: string
+  id: string
   name: string
   grade: string
-  teacherId?: { _id: string } | string | null
+  teacherId?: string | null
   studentCount?: number
 }
 interface RawSubject {
-  _id: string
+  id: string
   name: string
   code: string
-  teacherId?: { _id: string; userId?: { name?: string } } | string | null
+  teacherId?: string | null
+  teacher?: { id: string; user?: { name?: string } | null } | null
 }
 
 interface FeeStudent { id: string; name: string }
 interface FeeItemInput { item: string; amount: string; term: string }
 interface RawFeeDoc {
   currency?: string
-  dueDate?: string
+  dueDate?: string | null
   items?: { item: string; amount: number; term: string }[]
   paid?: number
 }
@@ -111,7 +115,7 @@ interface RawFeeDoc {
 // ─── Helpers & normalizers ─────────────────────────────────────────────────────
 
 async function fetchJson(url: string) {
-  const res = await fetch(url)
+  const res = await apiFetch(url)
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new Error(body.error || `Request failed (${res.status})`)
@@ -123,33 +127,32 @@ const shortDate = (d?: string) => (d ? String(d).slice(0, 10) : "—")
 
 function normalizeTeacher(t: RawTeacher): Teacher {
   return {
-    id: String(t._id),
-    name: t.userId?.name ?? "Unknown",
-    email: t.userId?.email ?? "",
+    id: t.id,
+    name: t.user?.name ?? "Unknown",
+    email: t.user?.email ?? "",
     classes: (t.classes ?? []).map((c) => c.name),
-    joinedDate: shortDate(t.userId?.createdAt ?? t.createdAt),
+    joinedDate: shortDate(t.user?.createdAt),
   }
 }
 
 function normalizeStudent(s: RawStudent): Student {
-  const cls = typeof s.classId === "object" && s.classId !== null ? s.classId : null
   return {
-    id: String(s._id),
+    id: s.id,
     firstName: s.firstName,
     lastName: s.lastName,
     email: s.email ?? "",
-    classId: cls ? String(cls._id) : "",
-    className: cls?.name ?? "Unassigned",
+    classId: s.classId ?? "",
+    className: s.class?.name ?? "Unassigned",
     joinedDate: shortDate(s.createdAt),
-    profilePicture: s.profilePicture,
+    profilePicture: s.profilePicture ?? undefined,
     admissionCode: s.admissionCode,
   }
 }
 
 function normalizeClass(c: RawClass, teacherName: (id: string) => string): Class {
-  const tid = typeof c.teacherId === "object" && c.teacherId !== null ? String(c.teacherId._id) : (c.teacherId ? String(c.teacherId) : "")
+  const tid = c.teacherId ?? ""
   return {
-    id: String(c._id),
+    id: c.id,
     name: c.name,
     grade: c.grade,
     teacherId: tid,
@@ -159,13 +162,12 @@ function normalizeClass(c: RawClass, teacherName: (id: string) => string): Class
 }
 
 function normalizeSubject(s: RawSubject): Subject {
-  const t = typeof s.teacherId === "object" && s.teacherId !== null ? s.teacherId : null
   return {
-    id: String(s._id),
+    id: s.id,
     name: s.name,
     code: s.code,
-    teacherId: t ? String(t._id) : "",
-    teacher: t?.userId?.name ?? "Unassigned",
+    teacherId: s.teacherId ?? "",
+    teacher: s.teacher?.user?.name ?? "Unassigned",
   }
 }
 
@@ -180,9 +182,9 @@ interface Parent {
 }
 
 interface RawParent {
-  _id: string
-  userId: RawUser | null
-  studentIds: { _id: string; firstName: string; lastName: string }[]
+  id: string
+  user: RawUser | null
+  children: { id: string; firstName: string; lastName: string }[]
   phone?: string
   status?: "PENDING" | "APPROVED" | "REJECTED"
   createdAt?: string
@@ -190,12 +192,12 @@ interface RawParent {
 
 function normalizeParent(p: RawParent): Parent {
   return {
-    id: String(p._id),
-    name: p.userId?.name ?? "Unknown",
-    email: p.userId?.email ?? "",
+    id: p.id,
+    name: p.user?.name ?? "Unknown",
+    email: p.user?.email ?? "",
     phone: p.phone ?? "",
-    students: (p.studentIds ?? []).map((s) => ({ id: String(s._id), firstName: s.firstName, lastName: s.lastName })),
-    joinedDate: shortDate(p.userId?.createdAt ?? p.createdAt),
+    students: (p.children ?? []).map((c) => ({ id: c.id, firstName: c.firstName, lastName: c.lastName })),
+    joinedDate: shortDate(p.user?.createdAt ?? p.createdAt),
     status: p.status ?? "APPROVED",
   }
 }
@@ -209,6 +211,8 @@ export default function SchoolAdminDashboard() {
   const router = useRouter()
   const [activeSection, setActiveSection] = useState<Section>("overview")
   const [search, setSearch] = useState("")
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const setFilter = (key: string, value: string) => setFilters((f) => ({ ...f, [key]: value }))
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false)
@@ -231,15 +235,6 @@ export default function SchoolAdminDashboard() {
   // "My Profile" — self-service avatar for the logged-in admin
   const [showProfileModal, setShowProfileModal] = useState(false)
   const [myProfilePicture, setMyProfilePicture] = useState("")
-  const [profileSaving, setProfileSaving] = useState(false)
-  const [myEmail, setMyEmail] = useState("")
-  const [emailInput, setEmailInput] = useState("")
-  const [currentPasswordInput, setCurrentPasswordInput] = useState("")
-  const [newPasswordInput, setNewPasswordInput] = useState("")
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState("")
-  const [accountSaving, setAccountSaving] = useState(false)
-  const [accountError, setAccountError] = useState("")
-  const [accountSuccess, setAccountSuccess] = useState("")
 
   // Data
   const [teachers, setTeachers] = useState<Teacher[]>([])
@@ -272,7 +267,7 @@ export default function SchoolAdminDashboard() {
 
   useEffect(() => {
     if (status !== "authenticated") return
-    fetchJson("/api/schools/me")
+    fetchJson("/schools/me")
       .then((s) => setCurrentTerm(s?.currentTerm || "Term 1"))
       .catch(() => {})
   }, [status])
@@ -280,7 +275,7 @@ export default function SchoolAdminDashboard() {
   const changeCurrentTerm = async (term: string) => {
     setTermSaving(true)
     try {
-      const res = await fetch("/api/schools/me", {
+      const res = await apiFetch("/schools/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentTerm: term }),
@@ -313,11 +308,11 @@ export default function SchoolAdminDashboard() {
     setLoadError(null)
     try {
       const [tt, ss, cc, su, pp] = await Promise.all([
-        fetchJson("/api/teachers"),
-        fetchJson("/api/students"),
-        fetchJson("/api/classes"),
-        fetchJson("/api/subjects"),
-        fetchJson("/api/parents"),
+        fetchJson("/teachers"),
+        fetchJson("/students"),
+        fetchJson("/classes"),
+        fetchJson("/subjects"),
+        fetchJson("/parents"),
       ])
       const teacherDocs = (tt as RawTeacher[]).map(normalizeTeacher)
       const nameById = new Map(teacherDocs.map((t) => [t.id, t.name]))
@@ -369,7 +364,7 @@ export default function SchoolAdminDashboard() {
     if (!sid) { setFeeForm(emptyFeeForm); return }
     setFeeLoading(true)
     try {
-      const res = await fetch(`/api/fees?studentId=${sid}`)
+      const res = await apiFetch(`/fees?studentId=${sid}`)
       const fee = res.ok ? ((await res.json()) as RawFeeDoc | null) : null
       setFeeForm(
         fee
@@ -398,7 +393,7 @@ export default function SchoolAdminDashboard() {
       const items = feeForm.items
         .filter((it) => it.item.trim())
         .map((it) => ({ item: it.item.trim(), amount: Number(it.amount) || 0, term: it.term.trim() }))
-      const res = await fetch("/api/fees", {
+      const res = await apiFetch("/fees", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -441,14 +436,15 @@ export default function SchoolAdminDashboard() {
   }
 
   const endpointFor = (s: Section) =>
-    s === "teachers" ? "/api/teachers" : s === "students" ? "/api/students" : s === "classes" ? "/api/classes" : s === "parents" ? "/api/parents" : "/api/subjects"
+    s === "teachers" ? "/teachers" : s === "students" ? "/students" : s === "classes" ? "/classes" : s === "parents" ? "/parents" : "/subjects"
 
   const buildBody = (s: Section, avatar: string) => {
     if (s === "teachers") return { name: form.name, email: form.email, password: form.password }
-    if (s === "students") return { firstName: form.firstName, lastName: form.lastName, email: form.email || undefined, classId: form.classId || undefined, profilePicture: avatar || undefined }
-    if (s === "classes") return { name: form.name, grade: form.grade, teacherId: form.teacherId || undefined }
+    // null clears a field on edit (the API treats a missing field as "unchanged").
+    if (s === "students") return { firstName: form.firstName, lastName: form.lastName, email: form.email || null, classId: form.classId || null, profilePicture: avatar || null }
+    if (s === "classes") return { name: form.name, grade: form.grade, teacherId: form.teacherId || null }
     if (s === "parents") return { name: form.name, email: form.email, password: form.password, phone: form.phone, studentIds: selectedStudentIds }
-    return { name: form.name, code: form.code, teacherId: form.teacherId || undefined }
+    return { name: form.name, code: form.code, teacherId: form.teacherId || null }
   }
 
   const submitAdd = async (e: React.FormEvent) => {
@@ -456,7 +452,7 @@ export default function SchoolAdminDashboard() {
     setFormSaving(true)
     setFormError(null)
     try {
-      const res = await fetch(endpointFor(activeSection), {
+      const res = await apiFetch(endpointFor(activeSection), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildBody(activeSection, studentAvatar)),
@@ -480,7 +476,7 @@ export default function SchoolAdminDashboard() {
     setFormSaving(true)
     setFormError(null)
     try {
-      const res = await fetch(`${endpointFor(activeSection)}/${selectedItem.id}`, {
+      const res = await apiFetch(`${endpointFor(activeSection)}/${selectedItem.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildBody(activeSection, editAvatar)),
@@ -501,7 +497,7 @@ export default function SchoolAdminDashboard() {
   const removeItem = async (section: Section, id: string, label: string) => {
     if (!confirm(`Remove ${label}? This cannot be undone.`)) return
     try {
-      const res = await fetch(`${endpointFor(section)}/${id}`, { method: "DELETE" })
+      const res = await apiFetch(`${endpointFor(section)}/${id}`, { method: "DELETE" })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
         throw new Error(body.error || "Failed to delete")
@@ -514,7 +510,7 @@ export default function SchoolAdminDashboard() {
 
   const patchParentStatus = async (id: string, status: "APPROVED" | "REJECTED") => {
     try {
-      const res = await fetch(`/api/parents/${id}`, {
+      const res = await apiFetch(`/parents/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
@@ -534,7 +530,7 @@ export default function SchoolAdminDashboard() {
   const loadConversations = useCallback(async () => {
     setConversationsLoading(true)
     try {
-      const data = await fetchJson("/api/conversations")
+      const data = await fetchJson("/conversations")
       setConversations(Array.isArray(data) ? data : [])
     } catch {
       // silently fail — messages are non-critical
@@ -544,17 +540,17 @@ export default function SchoolAdminDashboard() {
   }, [])
 
   useEffect(() => {
-    if (activeSection === "messages" && status === "authenticated") loadConversations()
+    if ((activeSection === "messages" || activeSection === "overview") && status === "authenticated") loadConversations()
   }, [activeSection, status, loadConversations])
 
   const selectConversation = async (id: string) => {
     setSelectedConversationId(id)
     setSelectedMessagesLoading(true)
     try {
-      const data = await fetchJson(`/api/conversations/${id}/messages`)
+      const data = await fetchJson(`/conversations/${id}/messages`)
       setSelectedMessages(Array.isArray(data) ? data : [])
-      await fetch(`/api/conversations/${id}/read`, { method: "PATCH" })
-      setConversations((prev) => prev.map((c) => (c._id === id ? { ...c, adminLastReadAt: new Date().toISOString() } : c)))
+      await apiFetch(`/conversations/${id}/read`, { method: "PATCH" })
+      setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, adminLastReadAt: new Date().toISOString() } : c)))
     } catch {
       // ignore
     } finally {
@@ -566,7 +562,7 @@ export default function SchoolAdminDashboard() {
     if (!selectedConversationId) return
     setMessageSending(true)
     try {
-      const res = await fetch(`/api/conversations/${selectedConversationId}/messages`, {
+      const res = await apiFetch(`/conversations/${selectedConversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text }),
@@ -596,7 +592,7 @@ export default function SchoolAdminDashboard() {
     setComposeSending(true)
     setComposeError("")
     try {
-      const res = await fetch("/api/conversations", {
+      const res = await apiFetch("/conversations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, toRole: composeRole, toIds: composeTargetIds }),
@@ -611,8 +607,8 @@ export default function SchoolAdminDashboard() {
       setComposeTargetIds([])
       await loadConversations()
       if (sentCount === 1) {
-        const conv = sentConversations[0] as { _id: string }
-        await selectConversation(conv._id)
+        const conv = sentConversations[0] as { id: string }
+        await selectConversation(conv.id)
       }
       if (failed?.length > 0) {
         alert(`Sent to ${sentCount}, but failed for ${failed.length} recipient(s).`)
@@ -639,7 +635,7 @@ export default function SchoolAdminDashboard() {
   const loadPendingMarks = useCallback(async () => {
     setPendingLoading(true)
     try {
-      const data = await fetchJson("/api/marks/pending")
+      const data = await fetchJson("/marks/pending")
       setPendingBatches(Array.isArray(data) ? data : [])
     } catch {
       // non-critical — leave the previous list in place
@@ -649,13 +645,13 @@ export default function SchoolAdminDashboard() {
   }, [])
 
   useEffect(() => {
-    if (activeSection === "marksApproval" && status === "authenticated") loadPendingMarks()
+    if ((activeSection === "marksApproval" || activeSection === "overview") && status === "authenticated") loadPendingMarks()
   }, [activeSection, status, loadPendingMarks])
 
   const approveBatch = async (b: PendingBatch) => {
     setApprovingKey(batchKey(b))
     try {
-      const res = await fetch("/api/marks/approve", {
+      const res = await apiFetch("/marks/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ classId: b.classId, subjectId: b.subjectId, term: b.term, year: b.year }),
@@ -675,75 +671,15 @@ export default function SchoolAdminDashboard() {
   // ── My profile (self-service avatar, email, password) ──
   useEffect(() => {
     if (status === "loading") return
-    fetchJson("/api/users/me")
-      .then((u) => {
-        setMyProfilePicture(u?.profilePicture || "")
-        setMyEmail(u?.email || "")
-        setEmailInput(u?.email || "")
-      })
+    fetchJson("/users/me")
+      .then((u) => setMyProfilePicture(u?.profilePicture || ""))
       .catch(() => {})
   }, [status])
 
-  const saveMyProfilePicture = async (dataUrl: string) => {
-    setProfileSaving(true)
-    try {
-      const res = await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profilePicture: dataUrl || null }),
-      })
-      if (res.ok) setMyProfilePicture(dataUrl)
-    } finally {
-      setProfileSaving(false)
-    }
-  }
 
-  const saveMyAccount = async () => {
-    setAccountError("")
-    setAccountSuccess("")
-
-    const emailChanged = emailInput.trim().toLowerCase() !== myEmail.toLowerCase()
-    const wantsPasswordChange = Boolean(newPasswordInput)
-
-    if (!emailChanged && !wantsPasswordChange) return
-    if (wantsPasswordChange && newPasswordInput !== confirmPasswordInput) {
-      setAccountError("New passwords do not match")
-      return
-    }
-    if (!currentPasswordInput) {
-      setAccountError("Enter your current password to confirm this change")
-      return
-    }
-
-    setAccountSaving(true)
-    try {
-      const res = await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          currentPassword: currentPasswordInput,
-          ...(emailChanged ? { email: emailInput.trim() } : {}),
-          ...(wantsPasswordChange ? { newPassword: newPasswordInput } : {}),
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || "Failed to update account")
-
-      setMyEmail(data.email)
-      setEmailInput(data.email)
-      setCurrentPasswordInput("")
-      setNewPasswordInput("")
-      setConfirmPasswordInput("")
-      setAccountSuccess("Account updated")
-    } catch (e) {
-      setAccountError(e instanceof Error ? e.message : "Failed to update account")
-    } finally {
-      setAccountSaving(false)
-    }
-  }
 
   const menuItems = [
-    { id: "overview", label: "Overview", icon: ChartBarIcon },
+    { id: "overview", label: "Overview", icon: Squares2X2Icon },
     { id: "teachers", label: "Teachers", icon: UserGroupIcon },
     { id: "students", label: "Students", icon: AcademicCapIcon },
     { id: "classes", label: "Classes", icon: RectangleGroupIcon },
@@ -755,212 +691,172 @@ export default function SchoolAdminDashboard() {
   ] as const
 
   const q = search.toLowerCase()
-  const filteredTeachers = teachers.filter((t) => t.name.toLowerCase().includes(q) || t.email.toLowerCase().includes(q))
-  const filteredStudents = students.filter((s) => `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q))
-  const filteredClasses = classes.filter((c) => c.name.toLowerCase().includes(q) || c.grade.toLowerCase().includes(q))
-  const filteredSubjects = subjects.filter((s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q))
+  const matchOrNone = (want: string | undefined, value: string | undefined | null) => !want || (want === "none" ? !value : value === want)
+  const filteredTeachers = teachers
+    .filter((t) => t.name.toLowerCase().includes(q) || t.email.toLowerCase().includes(q))
+    .filter((t) => !filters.tClass || (filters.tClass === "none" ? t.classes.length === 0 : t.classes.includes(filters.tClass)))
+  const filteredStudents = students
+    .filter((s) => `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q) || s.admissionCode.toLowerCase().includes(q))
+    .filter((s) => matchOrNone(filters.sClass, s.classId))
+  const filteredClasses = classes
+    .filter((c) => c.name.toLowerCase().includes(q) || c.grade.toLowerCase().includes(q) || c.teacher.toLowerCase().includes(q))
+    .filter((c) => !filters.grade || c.grade === filters.grade)
+  const filteredSubjects = subjects
+    .filter((s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q))
+    .filter((s) => matchOrNone(filters.subTeacher, s.teacherId))
   const filteredParents = parents
     .filter((p) => (parentTab === "PENDING" ? p.status === "PENDING" : p.status !== "PENDING"))
     .filter((p) => p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q))
+    .filter((p) => !filters.pStatus || p.status === filters.pStatus)
   const pendingParentCount = parents.filter((p) => p.status === "PENDING").length
+  const teachersPage = usePaged(filteredTeachers)
+  const studentsPage = usePaged(filteredStudents)
+  const classesPage = usePaged(filteredClasses)
+  const subjectsPage = usePaged(filteredSubjects)
+  const parentsPage = usePaged(filteredParents)
 
-  if (status !== "authenticated") {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-green-600"></div>
-      </div>
-    )
-  }
+  if (status !== "authenticated") return <FullPageSpinner />
 
   const sectionNoun = activeSection === "teachers" ? "Teacher" : activeSection === "students" ? "Student" : activeSection === "classes" ? "Class" : activeSection === "parents" ? "Parent" : "Subject"
+  const sectionTitle = activeSection === "overview" ? "Dashboard" : menuItems.find((m) => m.id === activeSection)?.label ?? ""
+  const openProfile = () => setShowProfileModal(true)
+
+  // Header search: quick actions, then every student, teacher and class by name.
+  const goAdd = (section: Section) => { setActiveSection(section); setSearch(""); setFilters({}); openAdd() }
+  const viewRecord = (section: Section, item: unknown) => { setActiveSection(section); setSelectedItem(item); setShowViewModal(true) }
+  const quickActions: QuickAction[] = [
+    { id: "add-student", label: "Add a student", group: "Quick actions", icon: AcademicCapIcon, suggested: true, keywords: "new enrol create", run: () => goAdd("students") },
+    { id: "add-teacher", label: "Add a teacher", group: "Quick actions", icon: UserGroupIcon, suggested: true, keywords: "new staff create", run: () => goAdd("teachers") },
+    { id: "add-class", label: "Add a class", group: "Quick actions", icon: RectangleGroupIcon, keywords: "new create", run: () => goAdd("classes") },
+    { id: "add-subject", label: "Add a subject", group: "Quick actions", icon: BookOpenIcon, keywords: "new create course", run: () => goAdd("subjects") },
+    { id: "add-parent", label: "Add a parent", group: "Quick actions", icon: HomeModernIcon, keywords: "new create guardian", run: () => goAdd("parents") },
+    { id: "approve-marks", label: "Approve marks", group: "Quick actions", icon: CheckCircleIcon, suggested: pendingBatches.length > 0,
+      hint: pendingBatches.length ? `${pendingBatches.length} waiting` : undefined, keywords: "results grades", run: () => setActiveSection("marksApproval") },
+    { id: "parent-apps", label: "Review parent applications", group: "Quick actions", icon: HomeModernIcon, suggested: pendingParentCount > 0,
+      hint: pendingParentCount ? `${pendingParentCount} waiting` : undefined, keywords: "approve pending", run: () => { setActiveSection("parents"); setParentTab("PENDING") } },
+    { id: "record-fees", label: "Record school fees", group: "Quick actions", icon: BanknotesIcon, keywords: "payment money", run: () => setActiveSection("fees") },
+    { id: "new-message", label: "Write a message", group: "Quick actions", icon: ChatBubbleLeftRightIcon, keywords: "send compose parent teacher",
+      run: () => { setActiveSection("messages"); setShowComposeModal(true); setComposeError(""); setComposeTargetIds([]) } },
+    ...TERM_ORDER.filter((t) => t !== currentTerm).map((t) => ({
+      id: `term-${t}`, label: `Switch current term to ${t}`, group: "Quick actions", icon: Squares2X2Icon, keywords: "term semester", run: () => changeCurrentTerm(t),
+    })),
+    ...students.map((st) => ({ id: `student-${st.id}`, label: `${st.firstName} ${st.lastName}`, group: "Students", icon: AcademicCapIcon,
+      hint: [st.className, st.admissionCode].filter(Boolean).join(" · "), keywords: st.admissionCode, run: () => viewRecord("students", st) })),
+    ...teachers.map((t) => ({ id: `teacher-${t.id}`, label: t.name, group: "Teachers", icon: UserGroupIcon, hint: t.email, keywords: t.email, run: () => viewRecord("teachers", t) })),
+    ...classes.map((c) => ({ id: `class-${c.id}`, label: c.name, group: "Classes", icon: RectangleGroupIcon, hint: `${c.grade} · ${c.students} students`, run: () => viewRecord("classes", c) })),
+  ]
+  const pendingMarkCount = pendingBatches.reduce((n, b) => n + b.count, 0)
+  const todo = [
+    pendingBatches.length > 0 && `${pendingBatches.length} mark ${pendingBatches.length === 1 ? "batch" : "batches"} to approve`,
+    pendingParentCount > 0 && `${pendingParentCount} parent ${pendingParentCount === 1 ? "application" : "applications"}`,
+    unreadCount > 0 && `${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`,
+  ].filter(Boolean) as string[]
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center">
-              <div className="h-8 w-8 rounded-lg bg-green-600 flex items-center justify-center">
-                <AcademicCapIcon className="h-5 w-5 text-white" />
-              </div>
-              <div className="ml-4">
-                <h1 className="text-xl font-semibold text-gray-900">School Admin Portal</h1>
-                <p className="text-sm text-gray-500">School Management Dashboard</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-3">
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="currentTermSelect" className="text-xs font-medium text-gray-500">Current Term</label>
-                <select
-                  id="currentTermSelect"
-                  value={currentTerm}
-                  disabled={termSaving}
-                  onChange={(e) => changeCurrentTerm(e.target.value)}
-                  className="rounded-lg border border-gray-300 px-2 py-1.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50"
-                >
-                  {TERM_ORDER.map((t) => (
-                    <option key={t} value={t}>{t}</option>
-                  ))}
-                </select>
-              </div>
-              <LanguageToggle />
-              <button
-                onClick={() => {
-                  setShowProfileModal(true)
-                  setEmailInput(myEmail)
-                  setCurrentPasswordInput("")
-                  setNewPasswordInput("")
-                  setConfirmPasswordInput("")
-                  setAccountError("")
-                  setAccountSuccess("")
-                }}
-                title="My Profile"
-                className="h-10 w-10 rounded-full bg-green-600 bg-cover bg-center flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-green-300 transition-shadow"
-                style={myProfilePicture ? { backgroundImage: `url(${myProfilePicture})` } : undefined}
-              >
-                {!myProfilePicture && (
-                  <span className="text-white text-sm font-medium">
-                    {session?.user?.name?.charAt(0) || "A"}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex">
-        {/* Sidebar */}
-        <div className="fixed top-16 left-0 z-50 w-64 bg-green-600 shadow-lg h-[calc(100vh-4rem)]">
-          <div className="flex h-full flex-col">
-            <nav className="flex-1 px-4 py-4 space-y-2">
-              {menuItems.map((item) => {
-                const Icon = item.icon
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => { setActiveSection(item.id as Section); setSearch("") }}
-                    className={`group flex w-full items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      activeSection === item.id
-                        ? "bg-white text-green-600"
-                        : "text-white hover:bg-green-700"
-                    }`}
-                  >
-                    <Icon className="mr-3 h-5 w-5" />
-                    {item.label}
-                    {"badge" in item && item.badge > 0 && (
-                      <span className="ml-auto bg-white text-green-700 text-xs font-bold px-1.5 py-0.5 rounded-full">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </nav>
-            <div className="p-4 border-t border-green-700">
-              <button
-                onClick={() => signOutToHome()}
-                className="flex w-full items-center px-3 py-2 text-sm font-medium text-white rounded-lg hover:bg-red-500 transition-colors"
-              >
-                <ArrowRightOnRectangleIcon className="mr-3 h-5 w-5" />
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Content */}
-        <div className="pl-64 flex-1">
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-
+    <DashboardShell
+      role="School admin"
+      nav={menuItems}
+      active={activeSection}
+      onNavigate={(id) => { setActiveSection(id as Section); setSearch(""); setFilters({}) }}
+      title={sectionTitle}
+      subtitle={`${currentTerm} · ${stats.totalStudents} students`}
+      user={{ name: session?.user?.name ?? "Admin", picture: myProfilePicture }}
+      onProfileClick={openProfile}
+      actions={quickActions}
+      messages={{ unread: unreadCount > 0, onClick: () => setActiveSection("messages") }}
+      topbarExtra={
+        <label className="flex items-center gap-2 rounded-full bg-white py-1 pl-4 pr-1 text-xs font-semibold text-slate-500 shadow-sm ring-1 ring-slate-900/5">
+          Current term
+          <select
+            value={currentTerm}
+            disabled={termSaving}
+            onChange={(e) => changeCurrentTerm(e.target.value)}
+            className="rounded-full bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+          >
+            {TERM_ORDER.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      }
+    >
             {dataLoading ? (
-              <div className="flex items-center justify-center py-32">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-600"></div>
-              </div>
+              <Spinner />
             ) : loadError ? (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-8 text-center">
-                <ExclamationTriangleIcon className="h-10 w-10 text-red-500 mx-auto mb-3" />
-                <p className="text-sm font-medium text-red-800 mb-4">{loadError}</p>
-                <button onClick={loadData} className="px-4 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors">Retry</button>
-              </div>
+              <LoadError message={loadError} onRetry={loadData} />
             ) : (
               <>
 
             {/* ── Overview ── */}
             {activeSection === "overview" && (
-              <div className="space-y-6">
-                <h3 className="text-2xl font-bold text-gray-900">School Overview</h3>
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <div className="min-w-0 space-y-6">
+                  <WelcomeCard
+                    name={session?.user?.name ?? "Admin"}
+                    action={pendingBatches.length > 0
+                      ? <WelcomeAction onClick={() => setActiveSection("marksApproval")}>Review marks</WelcomeAction>
+                      : pendingParentCount > 0
+                        ? <WelcomeAction onClick={() => { setActiveSection("parents"); setParentTab("PENDING") }}>Review parents</WelcomeAction>
+                        : undefined}
+                  >
+                    {todo.length > 0
+                      ? <>Waiting for you: <strong className="text-indigo-700">{todo.join(", ")}</strong>.</>
+                      : <>You are all caught up. Here is how your school looks in {currentTerm}.</>}
+                  </WelcomeCard>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {[
-                    { label: "Total Teachers", value: stats.totalTeachers, icon: UserGroupIcon, color: "text-blue-600" },
-                    { label: "Total Students", value: stats.totalStudents, icon: AcademicCapIcon, color: "text-green-600" },
-                    { label: "Total Classes", value: stats.totalClasses, icon: RectangleGroupIcon, color: "text-purple-600" },
-                    { label: "Total Subjects", value: stats.totalSubjects, icon: BookOpenIcon, color: "text-orange-600" },
-                  ].map((card) => {
-                    const Icon = card.icon
-                    return (
-                      <div key={card.label} className="bg-white rounded-lg shadow p-6">
-                        <div className="flex items-center">
-                          <Icon className={`h-8 w-8 ${card.color}`} />
-                          <div className="ml-4">
-                            <p className="text-sm font-medium text-gray-600">{card.label}</p>
-                            <p className="text-2xl font-semibold text-gray-900">{card.value}</p>
-                          </div>
-                        </div>
+                  <StatGrid>
+                    <StatCard label="Students" value={stats.totalStudents} icon={AcademicCapIcon} tone="indigo" />
+                    <StatCard label="Teachers" value={stats.totalTeachers} icon={UserGroupIcon} tone="sky" />
+                    <StatCard label="Classes" value={stats.totalClasses} icon={RectangleGroupIcon} tone="violet" />
+                    <StatCard label="Subjects" value={stats.totalSubjects} icon={BookOpenIcon} tone="amber" />
+                  </StatGrid>
+
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                    <Panel title="Students per class" action={<PanelLink onClick={() => setActiveSection("classes")}>All classes</PanelLink>}>
+                      <BarChart data={classes.map((c) => ({ label: c.name, value: c.students }))} empty="No classes yet." />
+                    </Panel>
+                    <Panel title="School at a glance">
+                      <div className="grid grid-cols-2 gap-y-6">
+                        <Ring value={stats.totalStudents ? (students.filter((s) => s.classId).length / stats.totalStudents) * 100 : 0} label="Students in a class" />
+                        <Ring value={classes.length ? (classes.filter((c) => c.teacherId).length / classes.length) * 100 : 0} label="Classes with a teacher" />
+                        <Ring value={subjects.length ? (subjects.filter((s) => s.teacherId).length / subjects.length) * 100 : 0} label="Subjects with a teacher" />
+                        <Ring value={parents.length ? (parents.filter((p) => p.status === "APPROVED").length / parents.length) * 100 : 0} label="Parents approved" />
                       </div>
-                    )
-                  })}
+                    </Panel>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Recent Students */}
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <h4 className="text-lg font-medium text-gray-900 mb-4">Recent Students</h4>
-                    {students.length === 0 ? (
-                      <p className="text-sm text-gray-400">No students yet.</p>
+                <div className="space-y-6">
+                  <Panel title="Marks to approve" action={<PanelLink onClick={() => setActiveSection("marksApproval")}>See all</PanelLink>}>
+                    {pendingBatches.length === 0 ? (
+                      <p className="py-6 text-center text-sm text-slate-400">No marks waiting for approval.</p>
                     ) : (
-                      <div className="space-y-3">
-                        {students.slice(0, 4).map((s) => (
-                          <div key={s.id} className="flex items-center justify-between">
-                            <div className="flex items-center">
-                              <div className="h-8 w-8 rounded-full bg-green-100 flex items-center justify-center">
-                                <span className="text-xs font-medium text-green-600">{s.firstName.charAt(0)}</span>
-                              </div>
-                              <div className="ml-3">
-                                <p className="text-sm font-medium text-gray-900">{s.firstName} {s.lastName}</p>
-                                <p className="text-xs text-gray-500">{s.className}</p>
-                              </div>
-                            </div>
-                            <span className="text-xs text-gray-400">{s.joinedDate}</span>
-                          </div>
+                      <div className="space-y-2.5">
+                        {pendingBatches.slice(0, 4).map((b) => (
+                          <ListRow key={batchKey(b)}
+                            leading={<IconDot icon={CheckCircleIcon} tone="amber" />}
+                            title={`${b.subjectName} · ${b.className}`}
+                            sub={`${b.teacherName} · ${b.term} ${b.year}`}
+                            trailing={<span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">{b.count}</span>} />
                         ))}
+                        <p className="pt-1 text-xs text-slate-400">{pendingMarkCount} marks in total</p>
                       </div>
                     )}
-                  </div>
+                  </Panel>
 
-                  {/* Classes Summary */}
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <h4 className="text-lg font-medium text-gray-900 mb-4">Classes Summary</h4>
-                    {classes.length === 0 ? (
-                      <p className="text-sm text-gray-400">No classes yet.</p>
+                  <Panel title="Newest students" action={<PanelLink onClick={() => setActiveSection("students")}>See all</PanelLink>}>
+                    {students.length === 0 ? (
+                      <p className="py-6 text-center text-sm text-slate-400">No students yet.</p>
                     ) : (
-                      <div className="space-y-3">
-                        {classes.slice(0, 4).map((c) => (
-                          <div key={c.id} className="flex items-center justify-between">
-                            <div>
-                              <p className="text-sm font-medium text-gray-900">{c.name}</p>
-                              <p className="text-xs text-gray-500">{c.teacher}</p>
-                            </div>
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                              {c.students} students
-                            </span>
-                          </div>
+                      <div className="space-y-2.5">
+                        {students.slice(0, 4).map((s) => (
+                          <ListRow key={s.id}
+                            leading={<Avatar name={`${s.firstName} ${s.lastName}`} picture={s.profilePicture} className="h-10 w-10 text-xs" />}
+                            title={`${s.firstName} ${s.lastName}`}
+                            sub={s.className || "No class yet"}
+                            trailing={<span className="text-[11px] text-slate-400">{s.joinedDate}</span>} />
                         ))}
                       </div>
                     )}
-                  </div>
+                  </Panel>
                 </div>
               </div>
             )}
@@ -968,24 +864,20 @@ export default function SchoolAdminDashboard() {
             {/* ── Teachers ── */}
             {activeSection === "teachers" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Teachers</h3>
-                  <button onClick={openAdd} className="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
-                    <PlusIcon className="h-5 w-5 mr-2" /> Add Teacher
-                  </button>
-                </div>
 
-                <div className="bg-white rounded-lg shadow p-4">
-                  <div className="relative">
-                    <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input type="text" placeholder="Search teachers..." value={search} onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="Teachers"
+                    count={teachers.length}
+                    search={search}
+                    onSearch={setSearch}
+                    placeholder="Search teachers…"
+                    right={<button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-indigo-500/30 transition hover:bg-indigo-700"><PlusIcon className="h-4 w-4" /> Add teacher</button>}
+                    filters={<><FilterSelect label="Class" value={filters.tClass ?? ""} onChange={(v) => setFilter("tClass", v)} options={[{ value: "none", label: "No class" }, ...classes.map((c) => ({ value: c.name, label: c.name }))]} /></>}
+                    onClear={search || filters.tClass ? () => { setSearch(""); setFilters({}) } : undefined}
+                  />
                   <div className="overflow-x-auto">
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Teacher</th>
@@ -995,12 +887,12 @@ export default function SchoolAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {filteredTeachers.map((t) => (
+                        {teachersPage.items.map((t) => (
                           <tr key={t.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center">
-                                <div className="h-10 w-10 rounded-full bg-green-100 flex items-center justify-center">
-                                  <span className="text-sm font-medium text-green-600">{t.name.charAt(0)}</span>
+                                <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center">
+                                  <span className="text-sm font-medium text-indigo-600">{t.name.charAt(0)}</span>
                                 </div>
                                 <div className="ml-3">
                                   <p className="text-sm font-medium text-gray-900">{t.name}</p>
@@ -1011,17 +903,17 @@ export default function SchoolAdminDashboard() {
                             <td className="px-6 py-4">
                               <div className="flex flex-wrap gap-1">
                                 {t.classes.length ? t.classes.map((c) => (
-                                  <span key={c} className="inline-flex px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800">{c}</span>
+                                  <span key={c} className="inline-flex px-2 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-800">{c}</span>
                                 )) : <span className="text-xs text-gray-400">None</span>}
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-500">{t.joinedDate}</td>
                             <td className="px-6 py-4 text-right">
-                              <div className="flex items-center justify-end space-x-2">
-                                <button onClick={() => { setSelectedItem(t); setShowViewModal(true) }} className="px-3 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors">View</button>
-                                <button onClick={() => openEdit(t)} className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-50 rounded-md hover:bg-gray-100 transition-colors">Edit</button>
-                                <button onClick={() => removeItem("teachers", t.id, t.name)} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors">Remove</button>
-                              </div>
+                              <RowActions>
+                                <RowAction kind="view" onClick={() => { setSelectedItem(t); setShowViewModal(true) }} />
+                                <RowAction kind="edit" onClick={() => openEdit(t)} />
+                                <RowAction kind="delete" label="Remove" onClick={() => removeItem("teachers", t.id, t.name)} />
+                              </RowActions>
                             </td>
                           </tr>
                         ))}
@@ -1031,6 +923,7 @@ export default function SchoolAdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination paged={teachersPage} noun="teachers" />
                 </div>
               </div>
             )}
@@ -1038,24 +931,20 @@ export default function SchoolAdminDashboard() {
             {/* ── Students ── */}
             {activeSection === "students" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Students</h3>
-                  <button onClick={openAdd} className="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
-                    <PlusIcon className="h-5 w-5 mr-2" /> Add Student
-                  </button>
-                </div>
 
-                <div className="bg-white rounded-lg shadow p-4">
-                  <div className="relative">
-                    <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input type="text" placeholder="Search students..." value={search} onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="Students"
+                    count={students.length}
+                    search={search}
+                    onSearch={setSearch}
+                    placeholder="Search students…"
+                    right={<button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-indigo-500/30 transition hover:bg-indigo-700"><PlusIcon className="h-4 w-4" /> Add student</button>}
+                    filters={<><FilterSelect label="Class" value={filters.sClass ?? ""} onChange={(v) => setFilter("sClass", v)} options={[{ value: "none", label: "No class" }, ...classes.map((c) => ({ value: c.id, label: c.name }))]} /></>}
+                    onClear={search || filters.sClass ? () => { setSearch(""); setFilters({}) } : undefined}
+                  />
                   <div className="overflow-x-auto">
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Student</th>
@@ -1066,13 +955,13 @@ export default function SchoolAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {filteredStudents.map((s) => (
+                        {studentsPage.items.map((s) => (
                           <tr key={s.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center">
-                                <div className="h-10 w-10 rounded-full bg-green-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
+                                <div className="h-10 w-10 rounded-full bg-indigo-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
                                   style={s.profilePicture ? { backgroundImage: `url(${s.profilePicture})` } : undefined}>
-                                  {!s.profilePicture && <span className="text-sm font-medium text-green-600">{s.firstName.charAt(0)}</span>}
+                                  {!s.profilePicture && <span className="text-sm font-medium text-indigo-600">{s.firstName.charAt(0)}</span>}
                                 </div>
                                 <div className="ml-3">
                                   <p className="text-sm font-medium text-gray-900">{s.firstName} {s.lastName}</p>
@@ -1081,18 +970,18 @@ export default function SchoolAdminDashboard() {
                               </div>
                             </td>
                             <td className="px-6 py-4">
-                              <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">{s.className}</span>
+                              <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">{s.className}</span>
                             </td>
                             <td className="px-6 py-4">
                               <code className="text-xs font-mono bg-gray-100 px-2 py-1 rounded">{s.admissionCode}</code>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-500">{s.joinedDate}</td>
                             <td className="px-6 py-4 text-right">
-                              <div className="flex items-center justify-end space-x-2">
-                                <button onClick={() => { setSelectedItem(s); setShowViewModal(true) }} className="px-3 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors">View</button>
-                                <button onClick={() => openEdit(s)} className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-50 rounded-md hover:bg-gray-100 transition-colors">Edit</button>
-                                <button onClick={() => removeItem("students", s.id, `${s.firstName} ${s.lastName}`)} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors">Remove</button>
-                              </div>
+                              <RowActions>
+                                <RowAction kind="view" onClick={() => { setSelectedItem(s); setShowViewModal(true) }} />
+                                <RowAction kind="edit" onClick={() => openEdit(s)} />
+                                <RowAction kind="delete" label="Remove" onClick={() => removeItem("students", s.id, `${s.firstName} ${s.lastName}`)} />
+                              </RowActions>
                             </td>
                           </tr>
                         ))}
@@ -1102,6 +991,7 @@ export default function SchoolAdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination paged={studentsPage} noun="students" />
                 </div>
               </div>
             )}
@@ -1109,47 +999,67 @@ export default function SchoolAdminDashboard() {
             {/* ── Classes ── */}
             {activeSection === "classes" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Classes</h3>
-                  <button onClick={openAdd} className="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
-                    <PlusIcon className="h-5 w-5 mr-2" /> Add Class
-                  </button>
-                </div>
 
-                <div className="bg-white rounded-lg shadow p-4">
-                  <div className="relative">
-                    <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input type="text" placeholder="Search classes..." value={search} onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="Classes"
+                    count={classes.length}
+                    search={search}
+                    onSearch={setSearch}
+                    placeholder="Search classes…"
+                    right={<button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-indigo-500/30 transition hover:bg-indigo-700"><PlusIcon className="h-4 w-4" /> Add class</button>}
+                    filters={<><FilterSelect label="Grade" value={filters.grade ?? ""} onChange={(v) => setFilter("grade", v)} options={[...new Set(classes.map((c) => c.grade))].map((g) => ({ value: g, label: g }))} /></>}
+                    onClear={search || filters.grade ? () => { setSearch(""); setFilters({}) } : undefined}
+                  />
+                  <div className="overflow-x-auto">
+                    <table className="dash-table min-w-full">
+                      <thead>
+                        <tr className="border-b border-gray-200 bg-gray-50">
+                          <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Class</th>
+                          <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Grade</th>
+                          <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Class teacher</th>
+                          <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Students</th>
+                          <th className="px-6 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {classesPage.items.map((c) => (
+                          <tr key={c.id} className="hover:bg-gray-50 transition-colors">
+                            <td className="px-6 py-4">
+                              <div className="flex items-center">
+                                <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center">
+                                  <AcademicCapIcon className="h-5 w-5 text-indigo-600" />
+                                </div>
+                                <p className="ml-3 text-sm font-medium text-gray-900">{c.name}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">{c.grade}</span>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              {c.teacher && c.teacher !== "Unassigned" ? c.teacher : <span className="text-gray-400">Unassigned</span>}
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700">
+                                <UserGroupIcon className="h-3.5 w-3.5" />{c.students}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <RowActions>
+                                <RowAction kind="view" onClick={() => { setSelectedItem(c); setShowViewModal(true) }} />
+                                <RowAction kind="edit" onClick={() => openEdit(c)} />
+                                <RowAction kind="delete" onClick={() => removeItem("classes", c.id, c.name)} />
+                              </RowActions>
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredClasses.length === 0 && (
+                          <EmptyRow colSpan={5}>{classes.length === 0 ? "No classes yet." : "No classes match these filters."}</EmptyRow>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredClasses.map((c) => (
-                    <div key={c.id} className="bg-white rounded-lg shadow p-6 hover:shadow-md transition-shadow">
-                      <div className="flex items-start justify-between mb-4">
-                        <div>
-                          <h4 className="text-lg font-semibold text-gray-900">{c.name}</h4>
-                          <p className="text-sm text-gray-500">Grade {c.grade}</p>
-                        </div>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                          {c.students} students
-                        </span>
-                      </div>
-                      <div className="flex items-center text-sm text-gray-600 mb-4">
-                        <UserGroupIcon className="h-4 w-4 mr-2 text-gray-400" />
-                        {c.teacher}
-                      </div>
-                      <div className="flex space-x-2 pt-4 border-t border-gray-100">
-                        <button onClick={() => { setSelectedItem(c); setShowViewModal(true) }} className="flex-1 px-3 py-1.5 text-xs font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors text-center">View</button>
-                        <button onClick={() => openEdit(c)} className="flex-1 px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-50 rounded-md hover:bg-gray-100 transition-colors text-center">Edit</button>
-                        <button onClick={() => removeItem("classes", c.id, c.name)} className="flex-1 px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors text-center">Delete</button>
-                      </div>
-                    </div>
-                  ))}
-                  {filteredClasses.length === 0 && (
-                    <p className="col-span-full text-center text-sm text-gray-400 py-8">No classes found.</p>
-                  )}
+                  <TablePagination paged={classesPage} noun="classes" />
                 </div>
               </div>
             )}
@@ -1157,24 +1067,20 @@ export default function SchoolAdminDashboard() {
             {/* ── Subjects ── */}
             {activeSection === "subjects" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Subjects</h3>
-                  <button onClick={openAdd} className="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
-                    <PlusIcon className="h-5 w-5 mr-2" /> Add Subject
-                  </button>
-                </div>
 
-                <div className="bg-white rounded-lg shadow p-4">
-                  <div className="relative">
-                    <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input type="text" placeholder="Search subjects..." value={search} onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="Subjects"
+                    count={subjects.length}
+                    search={search}
+                    onSearch={setSearch}
+                    placeholder="Search subjects…"
+                    right={<button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-indigo-500/30 transition hover:bg-indigo-700"><PlusIcon className="h-4 w-4" /> Add subject</button>}
+                    filters={<><FilterSelect label="Teacher" value={filters.subTeacher ?? ""} onChange={(v) => setFilter("subTeacher", v)} options={[{ value: "none", label: "Unassigned" }, ...teachers.map((t) => ({ value: t.id, label: t.name }))]} /></>}
+                    onClear={search || filters.subTeacher ? () => { setSearch(""); setFilters({}) } : undefined}
+                  />
                   <div className="overflow-x-auto">
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Subject</th>
@@ -1184,7 +1090,7 @@ export default function SchoolAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {filteredSubjects.map((s) => (
+                        {subjectsPage.items.map((s) => (
                           <tr key={s.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center">
@@ -1199,11 +1105,11 @@ export default function SchoolAdminDashboard() {
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-600">{s.teacher}</td>
                             <td className="px-6 py-4 text-right">
-                              <div className="flex items-center justify-end space-x-2">
-                                <button onClick={() => { setSelectedItem(s); setShowViewModal(true) }} className="px-3 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors">View</button>
-                                <button onClick={() => openEdit(s)} className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-50 rounded-md hover:bg-gray-100 transition-colors">Edit</button>
-                                <button onClick={() => removeItem("subjects", s.id, s.name)} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors">Delete</button>
-                              </div>
+                              <RowActions>
+                                <RowAction kind="view" onClick={() => { setSelectedItem(s); setShowViewModal(true) }} />
+                                <RowAction kind="edit" onClick={() => openEdit(s)} />
+                                <RowAction kind="delete" onClick={() => removeItem("subjects", s.id, s.name)} />
+                              </RowActions>
                             </td>
                           </tr>
                         ))}
@@ -1213,6 +1119,7 @@ export default function SchoolAdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination paged={subjectsPage} noun="subjects" />
                 </div>
               </div>
             )}
@@ -1220,38 +1127,29 @@ export default function SchoolAdminDashboard() {
             {/* ── Parents ── */}
             {activeSection === "parents" && (
               <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-2xl font-bold text-gray-900">Parents</h3>
-                  <button onClick={openAdd} className="inline-flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
-                    <PlusIcon className="h-5 w-5 mr-2" /> Add Parent
-                  </button>
-                </div>
-
-                <div className="bg-white rounded-lg shadow p-4 space-y-4">
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setParentTab("PENDING")}
-                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${parentTab === "PENDING" ? "bg-green-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-                    >
-                      Pending Applications{pendingParentCount > 0 ? ` (${pendingParentCount})` : ""}
-                    </button>
-                    <button
-                      onClick={() => setParentTab("APPROVED")}
-                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${parentTab === "APPROVED" ? "bg-green-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-                    >
-                      Approved
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input type="text" placeholder="Search parents..." value={search} onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
+                  <TableToolbar
+                    title="Parents"
+                    count={parents.length}
+                    search={search}
+                    onSearch={setSearch}
+                    placeholder="Search parents…"
+                    right={<>
+                      <div className="inline-flex rounded-full bg-slate-100 p-1" role="group" aria-label="Show">
+                        {(["PENDING", "APPROVED"] as const).map((tab) => (
+                          <button key={tab} type="button" onClick={() => setParentTab(tab)} aria-pressed={parentTab === tab}
+                            className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${parentTab === tab ? "bg-white text-indigo-700 shadow" : "text-slate-500 hover:text-slate-800"}`}>
+                            {tab === "PENDING" ? `Applications${pendingParentCount ? ` (${pendingParentCount})` : ""}` : "Linked parents"}
+                          </button>
+                        ))}
+                      </div>
+                      <button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-indigo-500/30 transition hover:bg-indigo-700"><PlusIcon className="h-4 w-4" /> Add parent</button>
+                    </>}
+                    filters={parentTab === "APPROVED" ? <FilterSelect label="Status" value={filters.pStatus ?? ""} onChange={(v) => setFilter("pStatus", v)} options={[{ value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }]} /> : undefined}
+                    onClear={search || filters.pStatus ? () => { setSearch(""); setFilters({}) } : undefined}
+                  />
                   <div className="overflow-x-auto">
-                    <table className="min-w-full">
+                    <table className="dash-table min-w-full">
                       <thead>
                         <tr className="border-b border-gray-200 bg-gray-50">
                           <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Parent</th>
@@ -1265,7 +1163,7 @@ export default function SchoolAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {filteredParents.map((p) => (
+                        {parentsPage.items.map((p) => (
                           <tr key={p.id} className="hover:bg-gray-50 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center">
@@ -1282,7 +1180,7 @@ export default function SchoolAdminDashboard() {
                             <td className="px-6 py-4">
                               <div className="flex flex-wrap gap-1">
                                 {p.students.length ? p.students.map((s) => (
-                                  <span key={s.id} className="inline-flex px-2 py-0.5 text-xs rounded-full bg-green-100 text-green-800">{s.firstName} {s.lastName}</span>
+                                  <span key={s.id} className="inline-flex px-2 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-800">{s.firstName} {s.lastName}</span>
                                 )) : <span className="text-xs text-gray-400">None</span>}
                               </div>
                             </td>
@@ -1293,18 +1191,18 @@ export default function SchoolAdminDashboard() {
                             )}
                             <td className="px-6 py-4 text-sm text-gray-500">{p.joinedDate}</td>
                             <td className="px-6 py-4 text-right">
-                              <div className="flex items-center justify-end space-x-2">
+                              <RowActions>
                                 {p.status === "PENDING" && (
                                   <>
-                                    <button onClick={() => patchParentStatus(p.id, "APPROVED")} className="px-3 py-1 text-xs font-medium text-green-600 bg-green-50 rounded-md hover:bg-green-100 transition-colors">Approve</button>
-                                    <button onClick={() => patchParentStatus(p.id, "REJECTED")} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors">Reject</button>
+                                    <RowAction kind="approve" onClick={() => patchParentStatus(p.id, "APPROVED")} />
+                                    <RowAction kind="reject" onClick={() => patchParentStatus(p.id, "REJECTED")} />
                                   </>
                                 )}
                                 {p.status === "REJECTED" && (
-                                  <button onClick={() => patchParentStatus(p.id, "APPROVED")} className="px-3 py-1 text-xs font-medium text-green-600 bg-green-50 rounded-md hover:bg-green-100 transition-colors">Approve</button>
+                                  <RowAction kind="approve" onClick={() => patchParentStatus(p.id, "APPROVED")} />
                                 )}
-                                <button onClick={() => removeItem("parents", p.id, p.name)} className="px-3 py-1 text-xs font-medium text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition-colors">Remove</button>
-                              </div>
+                                <RowAction kind="delete" label="Remove" onClick={() => removeItem("parents", p.id, p.name)} />
+                              </RowActions>
                             </td>
                           </tr>
                         ))}
@@ -1314,6 +1212,7 @@ export default function SchoolAdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination paged={parentsPage} noun="parents" />
                 </div>
               </div>
             )}
@@ -1322,7 +1221,7 @@ export default function SchoolAdminDashboard() {
             {activeSection === "marksApproval" && (
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-2xl font-bold text-gray-900">Marks Approval</h3>
+                  <h3 className="text-xl font-extrabold tracking-tight text-slate-900">Marks Approval</h3>
                   <p className="text-sm text-gray-500 mt-0.5">
                     Marks a teacher uploads stay pending until you release them — parents only see marks after approval.
                   </p>
@@ -1330,12 +1229,12 @@ export default function SchoolAdminDashboard() {
 
                 {pendingLoading ? (
                   <div className="flex items-center justify-center py-16">
-                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-green-600"></div>
+                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
                   </div>
                 ) : (
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                  <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] overflow-hidden">
                     <div className="overflow-x-auto">
-                      <table className="min-w-full">
+                      <table className="dash-table min-w-full">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
                             <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Class</th>
@@ -1357,14 +1256,7 @@ export default function SchoolAdminDashboard() {
                                 <span className="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-orange-100 text-orange-800">{b.count} pending</span>
                               </td>
                               <td className="px-6 py-4 text-right">
-                                <button
-                                  onClick={() => approveBatch(b)}
-                                  disabled={approvingKey === batchKey(b)}
-                                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-md hover:bg-green-700 transition-colors disabled:opacity-50"
-                                >
-                                  <CheckCircleIcon className="h-4 w-4 mr-1" />
-                                  {approvingKey === batchKey(b) ? "Approving…" : "Approve"}
-                                </button>
+                                <RowActions><RowAction kind="approve" onClick={() => approveBatch(b)} busy={approvingKey === batchKey(b)} label={approvingKey === batchKey(b) ? "Approving…" : "Approve"} /></RowActions>
                               </td>
                             </tr>
                           ))}
@@ -1384,7 +1276,7 @@ export default function SchoolAdminDashboard() {
               <div className="space-y-6">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-2xl font-bold text-gray-900">Messages</h3>
+                    <h3 className="text-xl font-extrabold tracking-tight text-slate-900">Messages</h3>
                     {unreadCount > 0 && (
                       <p className="text-sm text-gray-500 mt-0.5">{unreadCount} unread conversation{unreadCount > 1 ? "s" : ""}</p>
                     )}
@@ -1392,18 +1284,18 @@ export default function SchoolAdminDashboard() {
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => { setShowComposeModal(true); setComposeError(""); setComposeTargetIds([]) }}
-                      className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors"
+                      className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
                     >
                       <PlusCircleIcon className="h-4 w-4 mr-1.5" />
                       New message
                     </button>
-                    <button onClick={loadConversations} className="text-sm text-green-600 hover:underline">Refresh</button>
+                    <button onClick={loadConversations} className="text-sm text-indigo-600 hover:underline">Refresh</button>
                   </div>
                 </div>
 
                 {conversationsLoading ? (
                   <div className="flex justify-center py-16">
-                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-green-600" />
+                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600" />
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1417,7 +1309,7 @@ export default function SchoolAdminDashboard() {
                     <div className="lg:col-span-2">
                       {selectedConversationId ? (
                         selectedMessagesLoading ? (
-                          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center text-sm text-gray-400">Loading…</div>
+                          <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-12 text-center text-sm text-gray-400">Loading…</div>
                         ) : (
                           <MessageThread
                             messages={selectedMessages}
@@ -1429,7 +1321,7 @@ export default function SchoolAdminDashboard() {
                           />
                         )
                       ) : (
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-12 text-center">
+                        <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-12 text-center">
                           <ChatBubbleLeftRightIcon className="h-10 w-10 text-gray-300 mx-auto mb-3" />
                           <p className="text-sm text-gray-500">Select a conversation, or start a new one.</p>
                         </div>
@@ -1443,39 +1335,39 @@ export default function SchoolAdminDashboard() {
             {/* ── Fees ── */}
             {activeSection === "fees" && (
               <div className="space-y-6">
-                <h3 className="text-2xl font-bold text-gray-900">School Fees</h3>
+                <h3 className="text-xl font-extrabold tracking-tight text-slate-900">School Fees</h3>
                 <p className="text-sm text-gray-500 -mt-3">Set each student&apos;s fee structure and record how much they have paid. Parents see this on their portal.</p>
 
                 {feeError && (
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-700">{feeError}</div>
                 )}
 
-                <div className="bg-white rounded-lg shadow p-4">
+                <div className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-4">
                   <label className="block text-sm font-medium text-gray-700 mb-1">Student</label>
                   <select value={feeStudentId} onChange={(e) => selectFeeStudent(e.target.value)} disabled={feeLoading}
-                    className="w-full md:w-1/2 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
+                    className="w-full md:w-1/2 px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
                     <option value="">{feeLoading ? "Loading…" : "Select a student…"}</option>
                     {feeStudents.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
                   </select>
                 </div>
 
                 {feeStudentId && (
-                  <form onSubmit={saveFee} className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-6">
+                  <form onSubmit={saveFee} className="rounded-[1.75rem] bg-white shadow-[0_10px_35px_-18px_rgba(20,75,148,0.25)] ring-1 ring-slate-900/[0.04] p-6 space-y-6">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Currency</label>
                         <input type="text" value={feeForm.currency} onChange={(e) => setFeeForm((f) => ({ ...f, currency: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Due Date</label>
                         <input type="date" value={feeForm.dueDate} onChange={(e) => setFeeForm((f) => ({ ...f, dueDate: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Amount Paid</label>
                         <input type="number" min="0" value={feeForm.paid} onChange={(e) => setFeeForm((f) => ({ ...f, paid: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                     </div>
 
@@ -1483,7 +1375,7 @@ export default function SchoolAdminDashboard() {
                       <div className="flex items-center justify-between mb-2">
                         <label className="block text-sm font-medium text-gray-700">Fee Items</label>
                         <button type="button" onClick={() => setFeeForm((f) => ({ ...f, items: [...f.items, { item: "", amount: "", term: "" }] }))}
-                          className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-green-700 bg-green-50 rounded-md hover:bg-green-100 transition-colors">
+                          className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-green-700 bg-green-50 rounded-md hover:bg-indigo-100 transition-colors">
                           <PlusIcon className="h-4 w-4 mr-1" /> Add Item
                         </button>
                       </div>
@@ -1494,11 +1386,11 @@ export default function SchoolAdminDashboard() {
                           {feeForm.items.map((it, i) => (
                             <div key={i} className="grid grid-cols-12 gap-2 items-center">
                               <input type="text" value={it.item} onChange={(e) => setFeeForm((f) => ({ ...f, items: f.items.map((x, j) => j === i ? { ...x, item: e.target.value } : x) }))}
-                                placeholder="Item (e.g. Tuition)" className="col-span-5 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                placeholder="Item (e.g. Tuition)" className="col-span-5 px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                               <input type="text" value={it.term} onChange={(e) => setFeeForm((f) => ({ ...f, items: f.items.map((x, j) => j === i ? { ...x, term: e.target.value } : x) }))}
-                                placeholder="Term" className="col-span-3 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                placeholder="Term" className="col-span-3 px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                               <input type="number" min="0" value={it.amount} onChange={(e) => setFeeForm((f) => ({ ...f, items: f.items.map((x, j) => j === i ? { ...x, amount: e.target.value } : x) }))}
-                                placeholder="Amount" className="col-span-3 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                placeholder="Amount" className="col-span-3 px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                               <button type="button" onClick={() => setFeeForm((f) => ({ ...f, items: f.items.filter((_, j) => j !== i) }))}
                                 className="col-span-1 flex justify-center text-gray-400 hover:text-red-600 transition-colors" aria-label="Remove item">
                                 <TrashIcon className="h-5 w-5" />
@@ -1529,7 +1421,7 @@ export default function SchoolAdminDashboard() {
                     <div className="flex items-center justify-between border-t border-gray-100 pt-4">
                       <div className="text-sm">{feeSaved && <span className="text-green-600">Fees saved ✓</span>}</div>
                       <button type="submit" disabled={feeSaving}
-                        className="px-6 py-2 bg-green-600 text-white text-sm font-medium rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                        className="px-6 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                         {feeSaving ? "Saving…" : "Save Fees"}
                       </button>
                     </div>
@@ -1541,485 +1433,378 @@ export default function SchoolAdminDashboard() {
               </>
             )}
 
-          </main>
-        </div>
-      </div>
 
       {/* ── Add Modal ── */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-1/2 shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">Add {sectionNoun}</h3>
-              <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
-            </div>
+        <Drawer title={<>Add {sectionNoun}</>} onClose={() => setShowAddModal(false)} size="md">
 
-            <form className="space-y-4" onSubmit={submitAdd}>
-              {(activeSection === "teachers" || activeSection === "parents") && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder={activeSection === "parents" ? "Jane Doe" : "Alice Johnson"} />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                    <input type="email" required value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder={activeSection === "parents" ? "parent@email.com" : "teacher@school.edu"} />
+        <form className="space-y-4" onSubmit={submitAdd}>
+          {(activeSection === "teachers" || activeSection === "parents") && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder={activeSection === "parents" ? "Jane Doe" : "Alice Johnson"} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+                <input type="email" required value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder={activeSection === "parents" ? "parent@email.com" : "teacher@school.edu"} />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Password *</label>
+                <input type="password" required value={form.password || ""} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="••••••••" />
+              </div>
+              {activeSection === "parents" && (
+                <>
+                  <div className="col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Phone *</label>
+                    <input type="tel" required value={form.phone || ""} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="+250 7XX XXX XXX" />
                   </div>
                   <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Password *</label>
-                    <input type="password" required value={form.password || ""} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="••••••••" />
-                  </div>
-                  {activeSection === "parents" && (
-                    <>
-                      <div className="col-span-2">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Phone *</label>
-                        <input type="tel" required value={form.phone || ""} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="+250 7XX XXX XXX" />
-                      </div>
-                      <div className="col-span-2">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Link to Students <span className="text-gray-400 font-normal">(a parent can have more than one child)</span>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Link to Students <span className="text-gray-400 font-normal">(a parent can have more than one child)</span>
+                    </label>
+                    <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-gray-100">
+                      {students.length === 0 && <p className="px-3 py-2 text-sm text-gray-400">No students yet.</p>}
+                      {students.map((s) => (
+                        <label key={s.id} className="flex items-center px-3 py-2 text-sm hover:bg-gray-50 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selectedStudentIds.includes(s.id)}
+                            onChange={() => toggleSelectedStudent(s.id)}
+                            className="h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                          />
+                          <span className="ml-2 text-gray-700">{s.firstName} {s.lastName}</span>
                         </label>
-                        <div className="max-h-40 overflow-y-auto border border-gray-300 rounded-lg divide-y divide-gray-100">
-                          {students.length === 0 && <p className="px-3 py-2 text-sm text-gray-400">No students yet.</p>}
-                          {students.map((s) => (
-                            <label key={s.id} className="flex items-center px-3 py-2 text-sm hover:bg-gray-50 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={selectedStudentIds.includes(s.id)}
-                                onChange={() => toggleSelectedStudent(s.id)}
-                                className="h-4 w-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
-                              />
-                              <span className="ml-2 text-gray-700">{s.firstName} {s.lastName}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {activeSection === "students" && (
-                <>
-                  <div className="flex items-center space-x-4">
-                    <div className="h-16 w-16 rounded-full bg-green-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
-                      style={studentAvatar ? { backgroundImage: `url(${studentAvatar})` } : undefined}>
-                      {!studentAvatar && <AcademicCapIcon className="h-7 w-7 text-green-600" />}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Profile Picture</label>
-                      <input type="file" accept="image/*" onChange={(e) => handleAvatarChange(e, setStudentAvatar)} className="text-sm text-gray-600" />
-                      {studentAvatar && <button type="button" onClick={() => setStudentAvatar("")} className="ml-2 text-xs text-red-600 hover:underline">Remove</button>}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
-                      <input type="text" required value={form.firstName || ""} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Emma" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Last Name *</label>
-                      <input type="text" required value={form.lastName || ""} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Brown" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Email <span className="text-gray-400 font-normal">(optional)</span></label>
-                      <input type="email" value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Leave blank if none" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Assign Class</label>
-                      <select value={form.classId || ""} onChange={(e) => setForm((f) => ({ ...f, classId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                        <option value="">Select class</option>
-                        {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
+                      ))}
                     </div>
                   </div>
                 </>
               )}
+            </div>
+          )}
 
-              {activeSection === "classes" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Class Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Grade 10A" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Grade *</label>
-                    <input type="text" required value={form.grade || ""} onChange={(e) => setForm((f) => ({ ...f, grade: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="10" />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
-                    <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                      <option value="">Select teacher</option>
-                      {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                  </div>
+          {activeSection === "students" && (
+            <>
+              <div className="flex items-center space-x-4">
+                <div className="h-16 w-16 rounded-full bg-indigo-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
+                  style={studentAvatar ? { backgroundImage: `url(${studentAvatar})` } : undefined}>
+                  {!studentAvatar && <AcademicCapIcon className="h-7 w-7 text-indigo-600" />}
                 </div>
-              )}
-
-              {activeSection === "subjects" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Subject Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="Mathematics" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Subject Code *</label>
-                    <input type="text" required value={form.code || ""} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="MATH101" />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
-                    <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                      <option value="">Select teacher</option>
-                      {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Profile Picture</label>
+                  <input type="file" accept="image/*" onChange={(e) => handleAvatarChange(e, setStudentAvatar)} className="text-sm text-gray-600" />
+                  {studentAvatar && <button type="button" onClick={() => setStudentAvatar("")} className="ml-2 text-xs text-red-600 hover:underline">Remove</button>}
                 </div>
-              )}
-
-              {formError && <p className="text-sm text-red-600">{formError}</p>}
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
-                <button type="button" onClick={() => setShowAddModal(false)} className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
-                <button type="submit" disabled={formSaving} className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50">{formSaving ? "Saving…" : "Save"}</button>
               </div>
-            </form>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
+                  <input type="text" required value={form.firstName || ""} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Emma" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Last Name *</label>
+                  <input type="text" required value={form.lastName || ""} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Brown" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Email <span className="text-gray-400 font-normal">(optional)</span></label>
+                  <input type="email" value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Leave blank if none" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Assign Class</label>
+                  <select value={form.classId || ""} onChange={(e) => setForm((f) => ({ ...f, classId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="">Select class</option>
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeSection === "classes" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Class Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Grade 10A" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Grade *</label>
+                <input type="text" required value={form.grade || ""} onChange={(e) => setForm((f) => ({ ...f, grade: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="10" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
+                <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="">Select teacher</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {activeSection === "subjects" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Subject Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Mathematics" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Subject Code *</label>
+                <input type="text" required value={form.code || ""} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="MATH101" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
+                <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="">Select teacher</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {formError && <p className="text-sm text-red-600">{formError}</p>}
+          <div className="drawer-actions flex justify-end space-x-3">
+            <button type="button" onClick={() => setShowAddModal(false)} className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
+            <button type="submit" disabled={formSaving} className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">{formSaving ? "Saving…" : "Save"}</button>
           </div>
-        </div>
+        </form>
+        </Drawer>
       )}
 
       {/* ── View Modal ── */}
       {showViewModal && selectedItem && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-1/2 shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">Details</h3>
-              <button onClick={() => setShowViewModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
+        <Drawer title="Details" onClose={() => setShowViewModal(false)} size="md">
+        <div className="space-y-4">
+          <div className="flex items-center space-x-4 pb-4 border-b">
+            <div className="h-16 w-16 rounded-full bg-indigo-100 flex items-center justify-center">
+              <span className="text-2xl font-bold text-indigo-600">
+                {(selectedItem.name || selectedItem.firstName || selectedItem.code || "?").charAt(0)}
+              </span>
             </div>
-            <div className="space-y-4">
-              <div className="flex items-center space-x-4 pb-4 border-b">
-                <div className="h-16 w-16 rounded-full bg-green-100 flex items-center justify-center">
-                  <span className="text-2xl font-bold text-green-600">
-                    {(selectedItem.name || selectedItem.firstName || selectedItem.code || "?").charAt(0)}
-                  </span>
-                </div>
-                <div>
-                  <h4 className="text-xl font-semibold text-gray-900">
-                    {selectedItem.name || `${selectedItem.firstName} ${selectedItem.lastName}` || selectedItem.code}
-                  </h4>
-                  {selectedItem.email && <p className="text-gray-500 text-sm">{selectedItem.email}</p>}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                {Object.entries(selectedItem)
-                  .filter(([k]) => !["id", "profilePicture", "teacherId", "classId"].includes(k))
-                  .map(([k, v]) => (
-                    <div key={k}>
-                      <label className="text-gray-500 capitalize">{k.replace(/([A-Z])/g, " $1")}</label>
-                      <p className="text-gray-900 font-medium">{Array.isArray(v) ? (v as string[]).join(", ") || "—" : String(v)}</p>
-                    </div>
-                  ))}
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end">
-              <button onClick={() => setShowViewModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
+            <div>
+              <h4 className="text-xl font-semibold text-gray-900">
+                {selectedItem.name || `${selectedItem.firstName} ${selectedItem.lastName}` || selectedItem.code}
+              </h4>
+              {selectedItem.email && <p className="text-gray-500 text-sm">{selectedItem.email}</p>}
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-4 text-sm">
+            {Object.entries(selectedItem)
+              .filter(([k]) => !["id", "profilePicture", "teacherId", "classId"].includes(k))
+              .map(([k, v]) => (
+                <div key={k}>
+                  <label className="text-gray-500 capitalize">{k.replace(/([A-Z])/g, " $1")}</label>
+                  <p className="text-gray-900 font-medium">{Array.isArray(v) ? (v as string[]).join(", ") || "—" : String(v)}</p>
+                </div>
+              ))}
+          </div>
         </div>
+        <div className="drawer-actions flex justify-end">
+          <button onClick={() => setShowViewModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
+        </div>
+        </Drawer>
       )}
 
       {/* ── Edit Modal ── */}
       {showEditModal && selectedItem && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-1/2 shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">Edit {sectionNoun}</h3>
-              <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
-            </div>
-            <form className="space-y-4" onSubmit={submitEdit}>
-              {activeSection === "teachers" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                    <input type="email" required value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                </div>
-              )}
-
-              {activeSection === "subjects" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Subject Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Subject Code *</label>
-                    <input type="text" required value={form.code || ""} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
-                    <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                      <option value="">Unassigned</option>
-                      {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {activeSection === "classes" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Class Name *</label>
-                    <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Grade *</label>
-                    <input type="text" required value={form.grade || ""} onChange={(e) => setForm((f) => ({ ...f, grade: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
-                    <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                      <option value="">Unassigned</option>
-                      {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {activeSection === "students" && (
-                <>
-                  <div className="flex items-center space-x-4">
-                    <div className="h-16 w-16 rounded-full bg-green-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
-                      style={editAvatar ? { backgroundImage: `url(${editAvatar})` } : undefined}>
-                      {!editAvatar && <span className="text-xl font-bold text-green-600">{(form.firstName || "?").charAt(0)}</span>}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Profile Picture</label>
-                      <input type="file" accept="image/*" onChange={(e) => handleAvatarChange(e, setEditAvatar)} className="text-sm text-gray-600" />
-                      {editAvatar && <button type="button" onClick={() => setEditAvatar("")} className="ml-2 text-xs text-red-600 hover:underline">Remove</button>}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
-                      <input type="text" required value={form.firstName || ""} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Last Name *</label>
-                      <input type="text" required value={form.lastName || ""} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Email <span className="text-gray-400 font-normal">(optional)</span></label>
-                      <input type="email" value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="Leave blank if none" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500" />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Assign Class</label>
-                      <select value={form.classId || ""} onChange={(e) => setForm((f) => ({ ...f, classId: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500">
-                        <option value="">Unassigned</option>
-                        {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {formError && <p className="text-sm text-red-600">{formError}</p>}
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
-                <button type="button" onClick={() => setShowEditModal(false)} className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
-                <button type="submit" disabled={formSaving} className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50">{formSaving ? "Saving…" : "Save Changes"}</button>
+        <Drawer title={<>Edit {sectionNoun}</>} onClose={() => setShowEditModal(false)} size="md">
+        <form className="space-y-4" onSubmit={submitEdit}>
+          {activeSection === "teachers" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               </div>
-            </form>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+                <input type="email" required value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+            </div>
+          )}
+
+          {activeSection === "subjects" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Subject Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Subject Code *</label>
+                <input type="text" required value={form.code || ""} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
+                <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="">Unassigned</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {activeSection === "classes" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Class Name *</label>
+                <input type="text" required value={form.name || ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Grade *</label>
+                <input type="text" required value={form.grade || ""} onChange={(e) => setForm((f) => ({ ...f, grade: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Assign Teacher</label>
+                <select value={form.teacherId || ""} onChange={(e) => setForm((f) => ({ ...f, teacherId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="">Unassigned</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {activeSection === "students" && (
+            <>
+              <div className="flex items-center space-x-4">
+                <div className="h-16 w-16 rounded-full bg-indigo-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
+                  style={editAvatar ? { backgroundImage: `url(${editAvatar})` } : undefined}>
+                  {!editAvatar && <span className="text-xl font-bold text-indigo-600">{(form.firstName || "?").charAt(0)}</span>}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Profile Picture</label>
+                  <input type="file" accept="image/*" onChange={(e) => handleAvatarChange(e, setEditAvatar)} className="text-sm text-gray-600" />
+                  {editAvatar && <button type="button" onClick={() => setEditAvatar("")} className="ml-2 text-xs text-red-600 hover:underline">Remove</button>}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
+                  <input type="text" required value={form.firstName || ""} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Last Name *</label>
+                  <input type="text" required value={form.lastName || ""} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Email <span className="text-gray-400 font-normal">(optional)</span></label>
+                  <input type="email" value={form.email || ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="Leave blank if none" className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Assign Class</label>
+                  <select value={form.classId || ""} onChange={(e) => setForm((f) => ({ ...f, classId: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="">Unassigned</option>
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {formError && <p className="text-sm text-red-600">{formError}</p>}
+          <div className="drawer-actions flex justify-end space-x-3">
+            <button type="button" onClick={() => setShowEditModal(false)} className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
+            <button type="submit" disabled={formSaving} className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">{formSaving ? "Saving…" : "Save Changes"}</button>
           </div>
-        </div>
+        </form>
+        </Drawer>
       )}
 
       {/* ── My Profile Modal ── */}
       {showProfileModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-[26rem] shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">My Profile</h3>
-              <button onClick={() => setShowProfileModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
-            </div>
-            <div className="flex flex-col items-center space-y-4">
-              <div className="h-24 w-24 rounded-full bg-green-100 bg-cover bg-center flex items-center justify-center overflow-hidden"
-                style={myProfilePicture ? { backgroundImage: `url(${myProfilePicture})` } : undefined}>
-                {!myProfilePicture && <span className="text-3xl font-bold text-green-600">{session?.user?.name?.charAt(0) || "A"}</span>}
-              </div>
-              <p className="text-sm font-medium text-gray-900">{session?.user?.name}</p>
-              <div className="flex items-center space-x-3">
-                <label className="px-3 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 cursor-pointer transition-colors">
-                  {profileSaving ? "Saving…" : "Change Photo"}
-                  <input type="file" accept="image/*" className="hidden" disabled={profileSaving}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0]
-                      if (!file) return
-                      const reader = new FileReader()
-                      reader.onload = () => saveMyProfilePicture(typeof reader.result === "string" ? reader.result : "")
-                      reader.readAsDataURL(file)
-                    }} />
-                </label>
-                {myProfilePicture && (
-                  <button type="button" onClick={() => saveMyProfilePicture("")} disabled={profileSaving} className="text-sm text-red-600 hover:underline">Remove</button>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-6 pt-6 border-t border-gray-200 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                <input
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">New password <span className="text-gray-400 font-normal">(leave blank to keep current)</span></label>
-                <input
-                  type="password"
-                  value={newPasswordInput}
-                  onChange={(e) => setNewPasswordInput(e.target.value)}
-                  placeholder="At least 8 characters"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-              {newPasswordInput && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Confirm new password</label>
-                  <input
-                    type="password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Current password <span className="text-gray-400 font-normal">(required to change email or password)</span></label>
-                <input
-                  type="password"
-                  value={currentPasswordInput}
-                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-              {accountError && <p className="text-sm text-red-600">{accountError}</p>}
-              {accountSuccess && <p className="text-sm text-green-600">{accountSuccess}</p>}
-              <div className="flex justify-end">
-                <button
-                  onClick={saveMyAccount}
-                  disabled={accountSaving || (emailInput.trim().toLowerCase() === myEmail.toLowerCase() && !newPasswordInput)}
-                  className="px-4 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {accountSaving ? "Saving…" : "Save account changes"}
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end">
-              <button onClick={() => setShowProfileModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Close</button>
-            </div>
-          </div>
-        </div>
+        <ProfileDrawer
+          name={session?.user?.name ?? "Admin"}
+          role="School admin"
+          picture={myProfilePicture}
+          onPictureChange={setMyProfilePicture}
+          details={[{ label: "Current term", value: currentTerm }, { label: "Students", value: stats.totalStudents }]}
+          onClose={() => setShowProfileModal(false)}
+        />
       )}
 
       {showComposeModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-6 border w-11/12 md:w-[28rem] shadow-lg rounded-lg bg-white">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">New message</h3>
-              <button onClick={() => setShowComposeModal(false)} className="text-gray-400 hover:text-gray-600"><XMarkIcon className="h-6 w-6" /></button>
-            </div>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Send to</label>
-                <div className="flex gap-2">
-                  {(["PARENT", "TEACHER"] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => { setComposeRole(r); setComposeTargetIds([]) }}
-                      className={`flex-1 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
-                        composeRole === r ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
-                      }`}
-                    >
-                      {r === "PARENT" ? "Parent" : "Teacher"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-sm font-medium text-gray-700">
-                    {composeRole === "PARENT" ? "Parents" : "Teachers"}
-                    {composeTargetIds.length > 0 && (
-                      <span className="ml-1.5 text-xs font-normal text-gray-500">({composeTargetIds.length} selected)</span>
-                    )}
-                  </label>
-                  {composeCandidates.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={toggleSelectAllComposeTargets}
-                      className="text-xs font-medium text-green-700 hover:underline"
-                    >
-                      {composeTargetIds.length === composeCandidates.length ? "Clear all" : `Select all (${composeCandidates.length})`}
-                    </button>
-                  )}
-                </div>
-                {composeCandidates.length === 0 ? (
-                  <p className="text-sm text-gray-400">No {composeRole === "PARENT" ? "parents" : "teachers"} available.</p>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
-                    {composeCandidates.map((c) => {
-                      const checked = composeTargetIds.includes(c.id)
-                      return (
-                        <label
-                          key={c.id}
-                          className={`flex items-center gap-3 px-3 py-2 text-sm cursor-pointer ${checked ? "bg-green-50" : "hover:bg-gray-50"}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleComposeTarget(c.id)}
-                            className="h-4 w-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
-                          />
-                          <span className="text-gray-900">{c.name}{c.email ? ` (${c.email})` : ""}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Message</label>
-                <textarea
-                  value={composeText}
-                  onChange={(e) => setComposeText(e.target.value)}
-                  rows={4}
-                  placeholder="Write your message…"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-              {composeError && <p className="text-sm text-red-600">{composeError}</p>}
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setShowComposeModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
-              <button
-                onClick={submitCompose}
-                disabled={composeSending || composeTargetIds.length === 0 || !composeText.trim()}
-                className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {composeSending ? "Sending…" : "Send"}
-              </button>
+        <Drawer title="New message" onClose={() => setShowComposeModal(false)} size="sm">
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Send to</label>
+            <div className="flex gap-2">
+              {(["PARENT", "TEACHER"] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => { setComposeRole(r); setComposeTargetIds([]) }}
+                  className={`flex-1 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
+                    composeRole === r ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
+                  }`}
+                >
+                  {r === "PARENT" ? "Parent" : "Teacher"}
+                </button>
+              ))}
             </div>
           </div>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-medium text-gray-700">
+                {composeRole === "PARENT" ? "Parents" : "Teachers"}
+                {composeTargetIds.length > 0 && (
+                  <span className="ml-1.5 text-xs font-normal text-gray-500">({composeTargetIds.length} selected)</span>
+                )}
+              </label>
+              {composeCandidates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleSelectAllComposeTargets}
+                  className="text-xs font-medium text-green-700 hover:underline"
+                >
+                  {composeTargetIds.length === composeCandidates.length ? "Clear all" : `Select all (${composeCandidates.length})`}
+                </button>
+              )}
+            </div>
+            {composeCandidates.length === 0 ? (
+              <p className="text-sm text-gray-400">No {composeRole === "PARENT" ? "parents" : "teachers"} available.</p>
+            ) : (
+              <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {composeCandidates.map((c) => {
+                  const checked = composeTargetIds.includes(c.id)
+                  return (
+                    <label
+                      key={c.id}
+                      className={`flex items-center gap-3 px-3 py-2 text-sm cursor-pointer ${checked ? "bg-green-50" : "hover:bg-gray-50"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleComposeTarget(c.id)}
+                        className="h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                      />
+                      <span className="text-gray-900">{c.name}{c.email ? ` (${c.email})` : ""}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Message</label>
+            <textarea
+              value={composeText}
+              onChange={(e) => setComposeText(e.target.value)}
+              rows={4}
+              placeholder="Write your message…"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          {composeError && <p className="text-sm text-red-600">{composeError}</p>}
         </div>
+        <div className="drawer-actions flex justify-end gap-3">
+          <button onClick={() => setShowComposeModal(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors">Cancel</button>
+          <button
+            onClick={submitCompose}
+            disabled={composeSending || composeTargetIds.length === 0 || !composeText.trim()}
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {composeSending ? "Sending…" : "Send"}
+          </button>
+        </div>
+        </Drawer>
       )}
 
-    </div>
+    </DashboardShell>
   )
 }

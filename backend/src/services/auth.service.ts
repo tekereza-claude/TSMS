@@ -1,5 +1,6 @@
+import { OAuth2Client } from "google-auth-library"
 import { env } from "../lib/env.js"
-import { badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/http-error.js"
+import { HttpError, badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/http-error.js"
 import { passwordResetEmail, sendMail } from "../lib/mailer.js"
 import { hashPassword, verifyPassword } from "../lib/password.js"
 import { prisma } from "../lib/prisma.js"
@@ -81,6 +82,36 @@ export async function login({ email, password }: LoginInput) {
 
   const valid = await verifyPassword(user.password, password)
   if (!valid) throw unauthorized(INVALID_CREDENTIALS)
+
+  const session = await resolveSession(user.id)
+  return { ...(await issueTokens(session.user)), user: session.user }
+}
+
+// "Sign in with Google". The browser gets an ID token from Google and sends it
+// here; we check its signature, audience and expiry, then sign in the TSMS
+// account with the same (Google-verified) email. Accounts are never created
+// here: every role needs approval by a school or platform administrator first.
+const googleClient = new OAuth2Client()
+
+export async function loginWithGoogle(credential: string) {
+  if (!env.GOOGLE_CLIENT_ID) throw new HttpError(503, "Google sign-in is not configured")
+
+  let email: string | undefined
+  try {
+    const ticket  = await googleClient.verifyIdToken({ idToken: credential, audience: env.GOOGLE_CLIENT_ID })
+    const payload = ticket.getPayload()
+    if (payload?.email_verified) email = payload.email?.toLowerCase()
+  } catch {
+    throw unauthorized("Google sign-in failed, please try again")
+  }
+  if (!email) throw unauthorized("Your Google account's email address is not verified")
+
+  const user = await prisma.user.findUnique({ where: { email }, select: { id: true } })
+  if (!user) {
+    throw unauthorized(
+      "There is no TSMS account for this Google email. Use the email your school registered, or apply first.",
+    )
+  }
 
   const session = await resolveSession(user.id)
   return { ...(await issueTokens(session.user)), user: session.user }

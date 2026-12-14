@@ -6,6 +6,7 @@ import {
   applyParentSchema,
   applySchoolSchema,
   forgotPasswordSchema,
+  googleLoginSchema,
   loginSchema,
   refreshSchema,
   resetPasswordSchema,
@@ -23,6 +24,7 @@ const authLimiter = rateLimit({
 export const authRouter = Router()
 
 authRouter.post("/login",           authLimiter, validateBody(loginSchema),          ctrl.login)
+authRouter.post("/google",          authLimiter, validateBody(googleLoginSchema),    ctrl.loginWithGoogle)
 authRouter.post("/refresh",                      validateBody(refreshSchema),        ctrl.refresh)
 authRouter.post("/logout",                       validateBody(refreshSchema),        ctrl.logout)
 authRouter.post("/apply/school",    authLimiter, validateBody(applySchoolSchema),    ctrl.applySchool)

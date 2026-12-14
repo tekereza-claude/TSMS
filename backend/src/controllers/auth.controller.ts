@@ -5,6 +5,10 @@ export async function login(req: Request, res: Response) {
   res.json(await auth.login(req.body))
 }
 
+export async function loginWithGoogle(req: Request, res: Response) {
+  res.json(await auth.loginWithGoogle(req.body.credential))
+}
+
 export async function refresh(req: Request, res: Response) {
   res.json(await auth.refresh(req.body.refreshToken))
 }

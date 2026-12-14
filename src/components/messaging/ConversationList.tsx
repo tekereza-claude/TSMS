@@ -3,9 +3,10 @@
 import { ChatBubbleLeftRightIcon } from "@heroicons/react/24/outline"
 
 export interface ConversationSummary {
-  _id: string
+  id: string
   withRole: "PARENT" | "TEACHER"
-  withUserId: { _id: string; name: string; email: string } | string
+  withUserId: string
+  withUser?: { id: string; name: string; email: string } | null
   lastMessageAt: string
   lastMessagePreview: string
   lastMessageSenderRole: "PARENT" | "TEACHER" | "SCHOOL_ADMIN"
@@ -39,13 +40,13 @@ export default function ConversationList({
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden divide-y divide-gray-100">
       {conversations.map((c) => {
-        const person = typeof c.withUserId === "string" ? null : c.withUserId
+        const person = c.withUser ?? null
         const unread = isUnread(c)
         return (
           <button
-            key={c._id}
-            onClick={() => onSelect(c._id)}
-            className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors ${selectedId === c._id ? "bg-green-50" : ""}`}
+            key={c.id}
+            onClick={() => onSelect(c.id)}
+            className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors ${selectedId === c.id ? "bg-green-50" : ""}`}
           >
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-gray-900 truncate">{person?.name ?? "Unknown"}</p>

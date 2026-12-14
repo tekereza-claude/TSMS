@@ -22,6 +22,10 @@ export const loginSchema = z.object({
   password: z.string({ error: "Password is required" }).min(1, "Password is required"),
 })
 
+export const googleLoginSchema = z.object({
+  credential: requiredText("credential"),
+})
+
 export const refreshSchema = z.object({
   refreshToken: requiredText("refreshToken"),
 })
