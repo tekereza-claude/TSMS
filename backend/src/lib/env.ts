@@ -27,6 +27,8 @@ const schema = z.object({
   SMTP_FROM:   z.string().optional(),
 
   GEMINI_API_KEY: z.string().optional(),
+  // A "-latest" alias keeps working when Google retires a model version.
+  GEMINI_MODEL:   z.string().default("gemini-flash-latest"),
 })
 
 const parsed = schema.safeParse(process.env)

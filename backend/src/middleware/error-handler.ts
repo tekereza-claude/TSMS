@@ -32,6 +32,11 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
       res.status(409).json({ error: "Someone else changed this at the same time, please try again" })
       return
     }
+    if (err.code === "P2003") {
+      // Foreign-key violation, e.g. deleting a subject that still has marks.
+      res.status(409).json({ error: "This record is still in use by other records and cannot be changed or deleted" })
+      return
+    }
     if (err.code === "P2025") {
       res.status(404).json({ error: "Not found" })
       return

@@ -238,7 +238,7 @@ model Mark {
   id        String     @id @default(uuid()) @db.Uuid
   studentId String     @db.Uuid
   subjectId String     @db.Uuid
-  teacherId String     @db.Uuid
+  teacherId String?    @db.Uuid // null once the teacher is removed; the mark is kept
   test      Float      @default(0)
   exam      Float      @default(0)
   score     Float
@@ -249,9 +249,9 @@ model Mark {
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
 
-  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  student Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject Subject  @relation(fields: [subjectId], references: [id], onDelete: Restrict) // keep grades: a subject with marks can't be deleted
+  teacher Teacher? @relation(fields: [teacherId], references: [id], onDelete: SetNull)
 
   @@unique([studentId, subjectId, term, year])
   @@index([status])
@@ -263,7 +263,7 @@ model DisciplineRecord {
   id          String         @id @default(uuid()) @db.Uuid
   studentId   String         @db.Uuid
   schoolId    String         @db.Uuid
-  teacherId   String         @db.Uuid
+  teacherId   String?        @db.Uuid // null once the teacher is removed; the record is kept
   date        DateTime       @default(now())
   type        DisciplineType
   category    String         @db.VarChar(120)
@@ -273,9 +273,9 @@ model DisciplineRecord {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
-  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  school  School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-  teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  student Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  school  School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  teacher Teacher? @relation(fields: [teacherId], references: [id], onDelete: SetNull)
 
   @@index([studentId, date(sort: Desc)])
   @@index([schoolId, date(sort: Desc)])
@@ -374,17 +374,17 @@ model Subscription {
 
 // A thread between a school's admin and one parent or teacher at that school.
 model Conversation {
-  id                    String    @id @default(uuid()) @db.Uuid
-  schoolId              String    @db.Uuid
+  id                    String           @id @default(uuid()) @db.Uuid
+  schoolId              String           @db.Uuid
   withRole              ConversationRole
-  withUserId            String    @db.Uuid
-  lastMessageAt         DateTime  @default(now())
-  lastMessagePreview    String    @db.VarChar(2000)
+  withUserId            String           @db.Uuid
+  lastMessageAt         DateTime         @default(now())
+  lastMessagePreview    String           @db.VarChar(2000)
   lastMessageSenderRole UserRole
   adminLastReadAt       DateTime?
   otherLastReadAt       DateTime?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
   school   School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   withUser User      @relation("ConversationWith", fields: [withUserId], references: [id], onDelete: Cascade)
